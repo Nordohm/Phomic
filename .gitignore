@@ -13,6 +13,8 @@ ARM64/
 [Bb]in/
 # DeepFilterNet's Rust sources have a bin/ folder too (Cargo.toml needs it); the build goes to x64/.
 !windows/third_party/deepfilternet/libDF/src/bin/
+# RNNoise has an x86/ folder for a header its vec.h includes.
+!windows/third_party/rnnoise/src/x86/
 Generated Files/
 AppPackages/
 BundleArtifacts/
