@@ -1,0 +1,18 @@
+.status-icon { min-width: 44px; min-height: 44px; border-radius: 9999px; background: alpha(currentColor, 0.08); margin: 6px 0; }
+.status-icon.live { background: var(--accent-bg-color); color: var(--accent-fg-color); }
+.status-icon.muted { opacity: 0.4; }
+
+/* The connection in use */
+row.in-use { background: alpha(var(--accent-bg-color), 0.12); }
+row.in-use .prefixes image { color: var(--accent-color); }
+
+.pairing-code { font-size: 1.3em; font-weight: 700; letter-spacing: 4px; font-feature-settings: "tnum"; }
+
+.wide-row { padding: 12px; }
+.wide-row scale { margin: 0 10px; }
+.details { padding: 12px; }
+.notice { padding: 12px; }
+.phone-app { padding: 0 32px 32px 32px; }
+
+levelbar block { min-height: 8px; }
+levelbar block.filled { background: var(--accent-bg-color); }

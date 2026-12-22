@@ -38,5 +38,9 @@ windows/packages/
 # Personal development container (not published)
 /ios/.devcontainer/
 
+# Linux build (linux/)
+/linux/build*/
+/linux/release/
+
 # Python
 __pycache__/

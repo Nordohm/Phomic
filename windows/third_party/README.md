@@ -1,5 +1,9 @@
 # Third-party components
 
+The Linux app (`linux/`) builds libopus, RNNoise and DeepFilterNet from here too, into one program. Its package has
+their licenses in `/usr/share/doc/phomic/`. The libraries it links to (GTK, libadwaita, GLib, json-glib, PipeWire)
+come with the system and aren't shipped.
+
 ## libopus (`opus/`)
 
 - **What:** the Opus audio codec, libopus 1.6.1. Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,

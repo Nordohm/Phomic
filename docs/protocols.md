@@ -52,6 +52,9 @@ Windows can't reach an iPhone over USB by itself. Apple's USB service can: *usbm
 opens TCP connections to ports on them through the cable. Messages to it are XML plists, each after a 16-byte
 little-endian header (length, version 1, type 8, tag).
 
+On Linux, [usbmuxd](https://github.com/libimobiledevice/usbmuxd) does the same with the same messages, on the socket
+`/var/run/usbmuxd`.
+
 1. The PC sends `Listen` and gets `Attached` (with a `DeviceID`) for every Apple device plugged in, and `Detached`
    when one goes. Devices that usbmux reaches over the network instead are ignored.
 2. For each one, the PC sends `Connect` with `DeviceID` and `PortNumber` 50505 (in network byte order) on a new
@@ -87,6 +90,8 @@ That's all an iPhone needs to list the PC (with its lock icon) and to find exact
 
 In the service UUID, `<c>` is `1` if a pairing code is required, else `0`. PC `3A7C91E2` without a code advertises
 `8E5A1C60-3B7D-4F62-9A1E-6C2D3A7C91E2`.
+
+On Linux, the PC advertises only while no iPhone uses it over Bluetooth: BlueZ can't notify one iPhone and not another.
 
 When the pairing setting changes, the PC republishes the service under the other UUID once no iPhone is
 connected over Bluetooth.

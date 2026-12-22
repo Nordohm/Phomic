@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Phomic
+GenericName=iPhone Microphone
+Comment=Use your iPhone as this PC's microphone
+Exec=phomic
+Icon=io.github.nordohm.Phomic
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=iphone;microphone;mic;audio;wireless;
+StartupNotify=true

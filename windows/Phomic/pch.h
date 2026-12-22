@@ -1,5 +1,7 @@
 #pragma once
 
+// JitterBuffer.cpp and Resampler.cpp are also built into the Linux app, which only needs the standard headers.
+#ifdef _WIN32
 #define NOMINMAX
 // Winsock must come before windows.h so the legacy winsock.h is not pulled in.
 #include <winsock2.h>
@@ -49,6 +51,7 @@
 #include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include <microsoft.ui.xaml.window.h>
 #include <wil/cppwinrt_helpers.h>
+#endif
 
 #include <algorithm>
 #include <array>

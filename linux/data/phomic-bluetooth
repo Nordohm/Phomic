@@ -1,0 +1,43 @@
+#!/bin/sh
+# Keeps iPhones connected over Bluetooth: turns off BlueZ's GATT client for devices that connect to this PC.
+#
+# When an iPhone connects, BlueZ starts reading from it, the battery level too. iPhones only give that to paired
+# devices, so BlueZ tries to pair, fails, and hangs up two seconds later. Devices the PC connects to (headphones,
+# mice) aren't affected by the setting.
+#
+#   phomic-bluetooth fix     Phomic's Fix button runs this as root, through pkexec
+#   phomic-bluetooth undo    puts it back, if "fix" made the change; runs when the package is removed
+set -e
+file=/etc/bluetooth/main.conf
+mark='# Set by Phomic, so iPhones stay connected. Removing Phomic puts it back.'
+
+new=$(mktemp "$file.XXXXXX")
+trap 'rm -f "$new"' EXIT
+[ -e "$file" ] || : > "$file"
+case "$1" in
+fix)
+  awk -v mark="$mark" '
+    function add() { if (!done) { print mark; print "Client = false"; done = 1 } }
+    /^[ \t]*\[/ { if (gatt) add(); gatt = /^[ \t]*\[GATT\]/ }
+    gatt && $0 == mark { next }
+    gatt && /^[ \t]*Client[ \t]*=/ { add(); next }
+    gatt && /^#[ \t]*Client[ \t]*=/ && !done { add(); next }
+    { print }
+    END { if (!done) { if (!gatt) print "\n[GATT]"; add() } }' "$file" > "$new"
+  ;;
+undo)
+  grep -qxF "$mark" "$file" || exit 0
+  awk -v mark="$mark" '
+    $0 == mark { ours = 1; next }
+    ours && /^Client = false$/ { print "#Client = true"; ours = 0; next }
+    { ours = 0; print }' "$file" > "$new"
+  ;;
+*)
+  echo "usage: phomic-bluetooth fix|undo" >&2
+  exit 2
+  ;;
+esac
+cmp -s "$file" "$new" && exit 0
+chmod --reference="$file" "$new"
+mv "$new" "$file"
+systemctl try-restart bluetooth.service

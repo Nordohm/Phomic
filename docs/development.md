@@ -6,6 +6,7 @@ How the apps are built and how they work inside. The protocols between them are 
 | Part | Tech | Location |
 |---|---|---|
 | Windows app (receiver) | WinUI 3, C++/WinRT, WASAPI, Winsock, DNS-SD, Bluetooth LE (GATT server), usbmux | [`windows/`](../windows/) |
+| Linux app (receiver) | GTK 4 and libadwaita, C++, PipeWire, Avahi, BlueZ (GATT server), usbmuxd | [`linux/`](../linux/) |
 | iOS app (sender) | SwiftUI, Core Audio I/O units, Network.framework, CoreBluetooth, built with [xtool](https://github.com/xtool-org/xtool) | [`ios/`](../ios/) |
 
 ## Connections
@@ -239,6 +240,72 @@ Code map:
 | `App.xaml` | Shared styles, and a CheckBox template with a plain check mark (WinUI's animated one sometimes showed a stray "-") |
 | `TrayIcon.*`, `Startup.h` | Tray icon and menu; *Start with Windows* (Run key) |
 | `Settings.*` | Preferences in `HKCU\Software\Phomic` |
+
+## Linux app
+
+The Windows app's features in a GNOME window, from its own code. The two share what doesn't touch the system: the
+jitter buffer, resampler, automatic gain, limiter and noise suppression (`windows/Phomic/`), and Opus, RNNoise and
+DeepFilterNet (`windows/third_party/`). Meson compiles those from where they are; `pch.h` leaves Windows' headers out
+on Linux. The version is the Windows app's too (`Version.h`): they're released together, since the Windows app offers
+an update as soon as GitHub's latest release is newer than itself.
+
+Requirements (Ubuntu 26.04):
+
+```bash
+sudo apt install --no-install-recommends g++ meson pkgconf cargo libadwaita-1-dev libpipewire-0.3-dev libjson-glib-dev
+```
+
+- **Build and run:** `meson setup linux/build linux`, `ninja -C linux/build`, `linux/build/phomic`. The first build takes
+  a few minutes (DeepFilterNet); Cargo downloads its crates.
+- **Package:** `sh linux/build-deb.sh` writes `linux/release/phomic_<version>_<architecture>.deb`. It needs `dpkg-dev`
+  as well, and runs on the Ubuntu version it was built on and later ones.
+- **The microphone** (`Microphone.*`) is a PipeWire source named *Phomic*. Any program may make one, so there's no
+  driver and nothing to set up. It's there while Phomic runs. PipeWire only asks for sound while an app records;
+  otherwise, while an iPhone streams, a thread in `AudioChain` takes the sound instead, so the level, automatic gain
+  and the buffer carry on.
+- **Wi-Fi** is announced through Avahi. If ufw (Ubuntu's firewall) is on, the Wi-Fi row says it may block iPhones, with
+  **Allow**: `ufw allow 50505`, after the administrator prompt. ufw's rules are only readable as root, so Phomic can't
+  look them up; it goes by having opened the port itself, or by an iPhone having got through
+  (`FirewallOpen` in the settings).
+- **USB** goes through usbmuxd's socket, `/var/run/usbmuxd`. udev starts usbmuxd with the first iPhone and stops it
+  with the last, so no usbmuxd isn't an error. Phomic tries each iPhone every 0.3 s for the first 15 s, then every 2 s:
+  usbmuxd logs a line for each try. It lists an iPhone once *Trust This Computer?* is answered; until then
+  the USB row asks for that.
+- **Bluetooth** goes through BlueZ. BlueZ sends a notification to every iPhone that's connected, not to one of them, so
+  the PC stops advertising while an iPhone uses it: another iPhone doesn't see it in its Bluetooth list meanwhile.
+- **Bluetooth needs one of BlueZ's settings changed**, or the iPhone is cut off 3-4 s after it connects, over and
+  over. When a device connects to the PC, BlueZ also starts reading from it. An iPhone only gives its battery level to
+  paired devices, so BlueZ tries to pair, fails, and hangs up 2 s later ("Connection terminated by local host"). No
+  program can prevent that from outside. `Client = false` under `[GATT]` in `/etc/bluetooth/main.conf` turns the
+  reading off, only for devices that connect to the PC; headphones and mice, which the PC connects to, aren't affected.
+  While it's missing, the Bluetooth row says so, with **Fix**: `data/phomic-bluetooth` makes the change as root and
+  restarts Bluetooth, after an administrator prompt with a text of its own (the `.policy` file). Removing the package
+  undoes a change Phomic made. Found with BlueZ 5.85 on Ubuntu 26.04 and an iPhone, 22 Dec 2026. Run from the build
+  folder, Phomic has no **Fix** button: the helper has to be installed.
+- **Closing the window** ends the window, not Phomic (a setting, as on Windows). The tray icon is a
+  StatusNotifierItem, which Ubuntu shows; GNOME by itself has no tray, and Phomic then runs without an icon. Opening
+  Phomic again brings the window back. *Launch at login* is an entry in `~/.config/autostart`, on by default.
+- **Settings** are in `~/.config/phomic/settings.ini`, under the Windows app's names.
+- **Command line:** `phomic --tray` starts it without a window, `--quit` closes it, and `--status` prints what it's
+  doing as JSON.
+- **Updates:** Phomic asks GitHub as the Windows app does, and offers *Download* (the release page) if a newer release
+  has a `.deb`.
+- **Tests:** `python3 -I linux/tests/run_tests.py linux/build/phomic`. The fake iPhones are the Windows app's
+  (`windows/tests/`), plus a fake BlueZ and recordings from the microphone. Phomic runs with a session bus, settings,
+  ports and a (Broadway) display of its own, so nothing opens on the screen. `PHOMIC_PORT`, `PHOMIC_USBMUX_PORT`
+  and `PHOMIC_BLUEZ_CONFIG` are what make that possible.
+
+| File | What it does |
+|---|---|
+| `Engine.*` | Everything but the window: the connections, the audio and the settings they follow |
+| `Microphone.*`, `AudioChain.*` | The PipeWire source; noise suppression, gain and limiter on the way to it |
+| `WifiServer.*`, `Discovery.*` | Wi-Fi: TCP control and UDP audio on one thread; the announcement through Avahi |
+| `UsbLink.*` | USB: watches usbmuxd for iPhones and connects to Phomic on them |
+| `BluetoothLink.*` | Bluetooth LE: the GATT service and its advertisement in BlueZ, Opus decoding |
+| `PhoneMessages.*`, `Pairing.h` | The iPhone's messages; this PC's id and the pairing code |
+| `Window.*`, `Tray.*` | The window; the tray icon and its menu |
+| `System.*`, `Config.*` | Launching at login, the firewall, BlueZ's setting, the update check; the settings file |
+| `main.cpp` | The application: command line, one running copy, actions, opening and closing the window |
 
 ## iOS app
 

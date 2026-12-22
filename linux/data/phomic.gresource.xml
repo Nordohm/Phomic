@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/nordohm/Phomic">
+    <file>style.css</file>
+    <file>AppStoreQrCode-Light.jpg</file>
+    <file>AppStoreQrCode-Dark.jpg</file>
+  </gresource>
+</gresources>
