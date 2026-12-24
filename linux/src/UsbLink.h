@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LossAlert.h"
 #include "PhoneMessages.h"
 
 namespace phomic
@@ -36,6 +37,7 @@ namespace phomic
             uint64_t packets = 0;
             uint64_t msSinceAudio = UINT64_MAX;
             std::string lastDisconnect;
+            uint32_t losses = 0;       // sessions that ended as Ending::Lost
         };
 
         UsbLink(JitterBuffer& jitter, SourceArbiter& arbiter, std::string pcName);
@@ -72,7 +74,7 @@ namespace phomic
         void HandleMessage(std::string const& line);
         void HandleAudio(protocol::Audio const& audio);
         void CheckSession();
-        void EndSession(std::string const& reason, bool sendBye, uint64_t retryAfterMs);
+        void EndSession(std::string const& reason, bool sendBye, uint64_t retryAfterMs, Ending ending = Ending::Chosen);
 
         JitterBuffer& m_jitter;
         SourceArbiter& m_arbiter;

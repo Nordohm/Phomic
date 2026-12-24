@@ -29,6 +29,8 @@ namespace phomic
             bool live = false;            // an iPhone is connected
             bool muted = false;
             std::string phone;            // its name
+            std::string lastPhone = "iPhone"; // the name of the one connected last
+            uint32_t losses = 0;          // sessions that ended as Ending::Lost
             uint64_t msSinceAudio = UINT64_MAX;
             std::string lastDisconnect;   // why the last session ended
             bool firewallMayBlock = false;

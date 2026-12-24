@@ -305,6 +305,11 @@ namespace phomic
         gtk_window_present(GTK_WINDOW(m_window));
     }
 
+    bool Window::IsActive() const
+    {
+        return gtk_window_is_active(GTK_WINDOW(m_window));
+    }
+
     GtkWidget* Window::BuildNotices()
     {
         GtkWidget* group = Group(nullptr);
@@ -596,11 +601,13 @@ namespace phomic
     // The app goes on the iPhone, not on this PC: a code to scan with it.
     void Window::ShowPhoneApp()
     {
-        const bool dark = adw_style_manager_get_dark(adw_style_manager_get_default());
-        GtkWidget* picture = gtk_picture_new_for_resource(dark ? "/io/github/nordohm/Phomic/AppStoreQrCode-Dark.jpg"
-                                                               : "/io/github/nordohm/Phomic/AppStoreQrCode-Light.jpg");
+        // Black on white in dark mode too.
+        GtkWidget* picture = gtk_picture_new_for_resource("/io/github/nordohm/Phomic/AppStoreQrCode.jpg");
+        gtk_widget_add_css_class(picture, "app-code");
+        gtk_widget_set_overflow(picture, GTK_OVERFLOW_HIDDEN); // for its round corners
         gtk_picture_set_alternative_text(GTK_PICTURE(picture), "QR code for Phomic on the App Store");
         gtk_widget_set_size_request(picture, 260, 260);
+        gtk_widget_set_halign(picture, GTK_ALIGN_CENTER);
         GtkWidget* text = gtk_label_new("Scan the code with your iPhone's camera to open Phomic on the App Store.");
         gtk_label_set_wrap(GTK_LABEL(text), TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(text), 36);

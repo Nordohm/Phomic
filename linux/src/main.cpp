@@ -1,3 +1,4 @@
+#include "LossAlert.h"
 #include "Pairing.h"
 #include "System.h"
 #include "Tray.h"
@@ -16,6 +17,7 @@ namespace phomic
 <method name="Get"><arg type="s" direction="out"/></method></interface></node>)";
 
         constexpr guint kOpenTickMs = 50, kClosedTickMs = 250;
+        constexpr char kLostNotification[] = "lost";
         constexpr uint64_t kFirstUpdateCheckMs = 15000, kUpdateCheckMs = 12 * 3600 * 1000;
 
         class App
@@ -122,7 +124,7 @@ namespace phomic
                     g_unix_signal_add(signal, [](gpointer self) -> gboolean
                         { static_cast<App*>(self)->Quit(); return G_SOURCE_CONTINUE; }, this);
                 }
-                m_nextUpdateCheck = Now() + kFirstUpdateCheckMs;
+                m_nextUpdateCheck = Now() + (g_getenv("PHOMIC_UPDATE_FILE") ? 0 : kFirstUpdateCheckMs);
                 Tick();
                 Schedule();
             }
@@ -131,6 +133,8 @@ namespace phomic
             void AddActions()
             {
                 const GActionEntry actions[] = {
+                    { "open", [](GSimpleAction*, GVariant*, gpointer self) { static_cast<App*>(self)->Open(); },
+                      nullptr, nullptr, nullptr, {} },
                     { "disconnect", [](GSimpleAction*, GVariant*, gpointer self) { static_cast<App*>(self)->m_engine->Disconnect(); },
                       nullptr, nullptr, nullptr, {} },
                     { "switch", [](GSimpleAction*, GVariant* to, gpointer self)
@@ -188,6 +192,7 @@ namespace phomic
 
             void Quit()
             {
+                g_application_withdraw_notification(G_APPLICATION(m_app), kLostNotification);
                 g_application_quit(G_APPLICATION(m_app));
             }
 
@@ -201,14 +206,23 @@ namespace phomic
 
             void Tick()
             {
-                m_engine->Tick();
+                auto const& s = m_engine->Tick();
                 if (m_window)
                 {
                     m_window->Tick(m_tray && m_tray->IsShown());
                 }
                 if (m_tray)
                 {
+                    m_tray->SetIcon(!s.live ? Tray::Icon::Off : s.muted ? Tray::Icon::Muted : Tray::Icon::Live);
                     m_tray->SetTooltip("Phomic · " + Window::Status(*m_engine).first);
+                }
+                switch (m_lossAlert.Tick(s.losses, s.live, Now()))
+                {
+                case LossAlert::Step::Say: SayLost(s.lastPhone); break;
+                case LossAlert::Step::TakeBack:
+                    g_application_withdraw_notification(G_APPLICATION(m_app), kLostNotification);
+                    break;
+                default: break;
                 }
                 if (Now() >= m_nextUpdateCheck)
                 {
@@ -223,6 +237,19 @@ namespace phomic
                         }
                     });
                 }
+            }
+
+            void SayLost(std::string const& phone)
+            {
+                if (m_window && m_window->IsActive())
+                {
+                    return; // it says so itself
+                }
+                g_autoptr(GNotification) notification = g_notification_new(std::format("Lost connection to {}", phone).c_str());
+                g_notification_set_body(notification, "The microphone is silent until it reconnects.");
+                g_notification_set_priority(notification, G_NOTIFICATION_PRIORITY_HIGH);
+                g_notification_set_default_action(notification, "app.open");
+                g_application_send_notification(G_APPLICATION(m_app), kLostNotification, notification);
             }
 
             // For the tests and for finding faults: what the window says, without the pairing code.
@@ -249,6 +276,8 @@ namespace phomic
                 text("bluetooth", Window::BluetoothText(*m_engine));
                 text("usb", Window::UsbText(*m_engine));
                 text("microphone", !s.microphoneError.empty() ? s.microphoneError : m_engine->Mic().InUse() ? "in use" : "ready");
+                text("window", m_window ? "open" : "closed");
+                text("update", m_updateVersion);
                 number("gainDb", m_engine->AutoGainOn() ? static_cast<double>(m_engine->Chain().AutoGainDb()) : m_engine->ManualGainDb());
                 number("bufferMs", stats.depthMs);
                 number("received", static_cast<double>(stats.received));
@@ -274,6 +303,7 @@ namespace phomic
             std::unique_ptr<Engine> m_engine;
             std::unique_ptr<Window> m_window;
             std::unique_ptr<Tray> m_tray;
+            LossAlert m_lossAlert;
             guint m_timer = 0;
             uint64_t m_nextUpdateCheck = 0;
             std::string m_updateVersion; // a newer release, for windows opened later

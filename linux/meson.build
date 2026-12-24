@@ -229,6 +229,7 @@ phomic = executable('phomic',
 install_data('data' / app_id + '.desktop', install_dir: get_option('datadir') / 'applications')
 install_data('../windows/Phomic/Assets/PhomicTile.svg', rename: app_id + '.svg',
   install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
-install_data('data' / app_id + '-symbolic.svg',
+# The tray's: an iPhone is connected, it's muted, none is.
+install_data('data' / app_id + '-symbolic.svg', 'data' / app_id + '-muted-symbolic.svg', 'data' / app_id + '-off-symbolic.svg',
   install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps')
 gnome.post_install(gtk_update_icon_cache: true, update_desktop_database: true)

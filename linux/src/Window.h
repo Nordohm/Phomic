@@ -17,6 +17,7 @@ namespace phomic
         Window& operator=(Window const&) = delete;
 
         void Present();
+        bool IsActive() const; // in front, with the keyboard
         // 20 times a second.
         void Tick(bool trayShown);
         void OfferUpdate(std::string const& version, std::string const& page);

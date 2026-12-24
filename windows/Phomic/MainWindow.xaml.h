@@ -11,6 +11,7 @@
 #include "AutoGain.h"
 #include "Denoiser.h"
 #include "Limiter.h"
+#include "LossAlert.h"
 #include "TrayIcon.h"
 #include "Firewall.h"
 
@@ -99,6 +100,8 @@ namespace winrt::Phomic::implementation
         HWND WindowHandle();
         void SetUpTray();
         void ShowFromTray();
+        void UpdateTray(phomic::StreamServer::Status const& wifi, phomic::BluetoothReceiver::Status const& bluetooth,
+            phomic::UsbReceiver::Status const& usb);
         void Quit();
         void FitToContent(double contentHeight);
         bool SizesAreReal();
@@ -224,7 +227,11 @@ namespace winrt::Phomic::implementation
         // Tray and window size.
         std::unique_ptr<phomic::TrayIcon> m_tray;
         HICON m_appIcon = nullptr;
-        HICON m_trayIcon = nullptr;
+        HICON m_trayLive = nullptr;
+        HICON m_trayMuted = nullptr;
+        HICON m_trayOff = nullptr;
+        phomic::LossAlert m_lossAlert;
+        std::wstring m_lastPhone = L"iPhone"; // the name of the one connected last
         bool m_closeToTray = false;
         bool m_quitting = false;
         double m_contentHeight = 0;        // RootPanel's height, epx

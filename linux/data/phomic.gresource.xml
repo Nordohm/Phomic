@@ -2,7 +2,6 @@
 <gresources>
   <gresource prefix="/io/github/nordohm/Phomic">
     <file>style.css</file>
-    <file>AppStoreQrCode-Light.jpg</file>
-    <file>AppStoreQrCode-Dark.jpg</file>
+    <file>AppStoreQrCode.jpg</file>
   </gresource>
 </gresources>

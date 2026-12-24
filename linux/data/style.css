@@ -13,6 +13,7 @@ row.in-use .prefixes image { color: var(--accent-color); }
 .details { padding: 12px; }
 .notice { padding: 12px; }
 .phone-app { padding: 0 32px 32px 32px; }
+.app-code { border-radius: 12px; }
 
 levelbar block { min-height: 8px; }
 levelbar block.filled { background: var(--accent-bg-color); }

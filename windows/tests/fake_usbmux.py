@@ -272,11 +272,11 @@ def t_welcome_usb():
 
 def t_audio_ping_mute():
     phone, _ = session()
-    phone.audio(60)
-    streaming = wifi.wait_for_text("Streaming from FakeUSB", 2) and "USB cable" in wifi.window_text()
-    no_disconnect = "Button: Disconnect" not in wifi.window_text()
     phone.send({"type": "ping", "id": 9, "rtt": 1.5})
     pong = phone.line()
+    with wifi.talking(phone):
+        streaming = wifi.wait_for_text("Streaming from FakeUSB") and "USB cable" in wifi.window_text()
+        no_disconnect = "Button: Disconnect" not in wifi.window_text()
     phone.send({"type": "mute", "muted": True})
     muted = wifi.wait_for_text("FakeUSB is muted", 3)
     phone.send({"type": "bye"}); phone.close()
@@ -292,13 +292,15 @@ def t_bad_packet():
 
 
 def t_unplugged():
+    wifi.leave_window()
     phone, _ = session()
     phone.audio(20)
     mux.detach(1)
     closed = phone.closed_within(2)
     shown = wifi.wait_for_text("The iPhone was unplugged.", 3)
+    said = wifi.wait_for_alert("Lost connection to FakeUSB")
     phone.close()
-    return closed and shown, f"closed: {closed}, PC says unplugged: {shown}"
+    return closed and shown and said, f"closed: {closed}, PC says unplugged: {shown}, and in a notification: {said}"
 
 
 def t_phone_bye_retry():
@@ -336,13 +338,13 @@ def t_switch_here():
     phone, _ = session()
     phone.audio(20)
     time.sleep(0.6)
-    clicked = wifi.click("Switch to Wi-Fi")
-    got = phone.line(3)
+    clicked, got = wifi.click_while_talking(phone, "Switch to Wi-Fi")
     phone.send({"type": "bye"}); phone.close()
     return got == {"type": "switch", "transport": "wifi"}, f"Switch ({clicked}): {got}"
 
 
 def t_wifi_takes_over():
+    wifi.phomic_port()  # can take seconds the first time, so before the USB phone has to keep in touch
     phone, _ = session()
     phone.audio(10)
     mux.set_listening(1, False)  # as the real iPhone stops waiting after "switched"

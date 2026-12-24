@@ -39,8 +39,9 @@ namespace phomic
 
     namespace updates
     {
-        // Asks GitHub for the latest release; `found` gets its version and page if it's newer
-        // than this one and has a package for Linux. Main thread; so is `found`.
+        // Asks GitHub for Phomic's releases; `found` gets the version and page of the newest one
+        // that has a package for Linux, if it's newer than this one. Releases for Windows alone
+        // don't count. Main thread; so is `found`.
         void Check(std::function<void(std::string version, std::string page)> found);
         // True if `candidate` ("v1.4.0" or "1.4.0") is a later version than `current`.
         bool IsNewer(std::string_view candidate, std::string_view current);

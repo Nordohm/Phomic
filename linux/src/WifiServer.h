@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LossAlert.h"
 #include "PhoneMessages.h"
 
 namespace phomic
@@ -27,6 +28,7 @@ namespace phomic
             uint64_t packets = 0;       // valid audio packets this session
             uint64_t msSinceAudio = UINT64_MAX;
             std::string lastDisconnect;
+            uint32_t losses = 0;       // sessions that ended as Ending::Lost
         };
 
         WifiServer(JitterBuffer& jitter, SourceArbiter& arbiter, std::string pcName);
@@ -65,7 +67,7 @@ namespace phomic
         bool HandleHello(std::string const& line);
         void HandleMessage(std::string const& line);
         void CheckTimeouts();
-        void DropActive(std::string const& reason, bool sendBye);
+        void DropActive(std::string const& reason, bool sendBye, Ending ending = Ending::Chosen);
         void ClosePending();
 
         JitterBuffer& m_jitter;

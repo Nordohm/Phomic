@@ -12,6 +12,12 @@ namespace phomic
 {
     namespace
     {
+        // In the order they're tried. Windows sets ports aside for WSL, Docker and Hyper-V, a block
+        // at a time from 49152 up, and refuses them to everyone else (WSAEACCES). kDefaultPort can
+        // be in such a block, so the others are below that range. The iPhone needs no telling: the
+        // Bonjour record has the TCP port and "welcome" the UDP port.
+        constexpr uint16_t kPorts[] = { kDefaultPort, 40505, 30505, 20505 };
+
         uint64_t Now()
         {
             return GetTickCount64();
@@ -120,11 +126,8 @@ namespace phomic
         WSACleanup();
     }
 
-    bool StreamServer::Start(uint16_t port)
+    int StreamServer::OpenPort(uint16_t port)
     {
-        Stop();
-        m_port = port;
-
         int error = 0;
         m_listen = OpenSocket(SOCK_STREAM, IPPROTO_TCP, port, error);
         if (m_listen != INVALID_SOCKET && listen(m_listen, 4) != 0)
@@ -136,15 +139,38 @@ namespace phomic
         {
             m_udp = OpenSocket(SOCK_DGRAM, IPPROTO_UDP, port, error);
         }
-        if (m_listen == INVALID_SOCKET || m_udp == INVALID_SOCKET)
+        if (m_listen != INVALID_SOCKET && m_udp != INVALID_SOCKET)
         {
-            CloseSockets();
+            return 0;
+        }
+        CloseSockets();
+        return error;
+    }
+
+    bool StreamServer::Start()
+    {
+        Stop();
+
+        int error = 0;
+        for (const uint16_t port : kPorts)
+        {
+            m_port = port;
+            error = OpenPort(port);
+            // A port that's in use is worth waiting for (see MainWindow::StartWiFi), so the PC
+            // keeps the port that was typed on the iPhone. A refused one isn't.
+            if (error != WSAEACCES)
+            {
+                break;
+            }
+        }
+        if (error != 0)
+        {
             std::lock_guard guard(m_statusLock);
             m_status = {};
             m_status.portInUse = error == WSAEADDRINUSE;
             m_status.error = (error == WSAEADDRINUSE)
-                ? std::format(L"Network port {} is already in use. Is Phomic already running?", port)
-                : std::format(L"Couldn't open network port {} (Winsock error {}).", port, error);
+                ? std::format(L"Network port {} is already in use. Is Phomic already running?", m_port)
+                : std::format(L"Couldn't open network port {} (Winsock error {}).", m_port, error);
             return false;
         }
 
@@ -342,7 +368,7 @@ namespace phomic
         {
             if (active)
             {
-                DropActive(L"The iPhone disconnected.", false);
+                DropActive(L"The iPhone disconnected.", false, Ending::Lost);
             }
             else
             {
@@ -357,7 +383,7 @@ namespace phomic
         {
             if (active)
             {
-                DropActive(L"The iPhone sent invalid data.", true);
+                DropActive(L"The iPhone sent invalid data.", true, Ending::Lost);
             }
             else
             {
@@ -497,13 +523,13 @@ namespace phomic
         }
         if (m_active.socket != INVALID_SOCKET && now - m_active.lastRx > kClientTimeoutMs)
         {
-            DropActive(L"Lost contact with the iPhone.", true);
+            DropActive(L"Lost contact with the iPhone.", true, Ending::Lost);
         }
         std::lock_guard guard(m_statusLock);
         m_status.msSinceAudio = m_lastAudioTick ? now - m_lastAudioTick : UINT64_MAX;
     }
 
-    void StreamServer::DropActive(std::wstring const& reason, bool sendBye)
+    void StreamServer::DropActive(std::wstring const& reason, bool sendBye, Ending ending)
     {
         if (m_active.socket == INVALID_SOCKET)
         {
@@ -530,6 +556,7 @@ namespace phomic
         m_status.muted = false;
         m_status.rttMs = -1;
         m_status.lastDisconnect = reason;
+        m_status.losses += ending == Ending::Lost;
     }
 
     void StreamServer::ClosePending()

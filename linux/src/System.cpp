@@ -239,7 +239,8 @@ namespace phomic
             std::function<void(std::string, std::string)> found;
         };
 
-        void ReadRelease(std::string const& json, Release& release)
+        // The newest of GitHub's list of releases that has a package for Linux.
+        void ReadReleases(std::string const& json, Release& newest)
         {
             g_autoptr(JsonParser) parser = json_parser_new_immutable();
             if (!json_parser_load_from_data(parser, json.c_str(), static_cast<gssize>(json.size()), nullptr))
@@ -247,29 +248,57 @@ namespace phomic
                 return;
             }
             JsonNode* root = json_parser_get_root(parser);
-            if (!root || !JSON_NODE_HOLDS_OBJECT(root))
+            if (!root || !JSON_NODE_HOLDS_ARRAY(root))
             {
                 return;
             }
-            JsonObject* object = json_node_get_object(root);
-            const std::string tag = json_object_get_string_member_with_default(object, "tag_name", "");
-            const std::string page = json_object_get_string_member_with_default(object, "html_url", "");
-            bool hasPackage = false;
-            if (JsonNode* assets = json_object_get_member(object, "assets"); assets && JSON_NODE_HOLDS_ARRAY(assets))
+            JsonArray* releases = json_node_get_array(root);
+            for (guint i = 0; i < json_array_get_length(releases); ++i)
             {
-                JsonArray* array = json_node_get_array(assets);
-                for (guint i = 0; i < json_array_get_length(array); ++i)
+                JsonNode* node = json_array_get_element(releases, i);
+                if (!JSON_NODE_HOLDS_OBJECT(node))
                 {
-                    JsonNode* asset = json_array_get_element(array, i);
-                    hasPackage = hasPackage || (JSON_NODE_HOLDS_OBJECT(asset) &&
-                        g_str_has_suffix(json_object_get_string_member_with_default(json_node_get_object(asset), "name", ""), ".deb"));
+                    continue;
+                }
+                JsonObject* object = json_node_get_object(node);
+                std::string version = json_object_get_string_member_with_default(object, "tag_name", "");
+                const std::string page = json_object_get_string_member_with_default(object, "html_url", "");
+                if (version.starts_with('v'))
+                {
+                    version.erase(0, 1);
+                }
+                bool hasPackage = false;
+                if (JsonNode* assets = json_object_get_member(object, "assets"); assets && JSON_NODE_HOLDS_ARRAY(assets))
+                {
+                    JsonArray* array = json_node_get_array(assets);
+                    for (guint j = 0; j < json_array_get_length(array); ++j)
+                    {
+                        JsonNode* asset = json_array_get_element(array, j);
+                        hasPackage = hasPackage || (JSON_NODE_HOLDS_OBJECT(asset) &&
+                            g_str_has_suffix(json_object_get_string_member_with_default(json_node_get_object(asset), "name", ""), ".deb"));
+                    }
+                }
+                if (hasPackage && !json_object_get_boolean_member_with_default(object, "draft", FALSE) &&
+                    !json_object_get_boolean_member_with_default(object, "prerelease", FALSE) &&
+                    updates::IsNewer(version, newest.version.empty() ? std::string(PHOMIC_VERSION) : newest.version) &&
+                    page.starts_with("https://github.com/Nordohm/Phomic/releases/"))
+                {
+                    newest.version = version;
+                    newest.page = page;
                 }
             }
-            if (hasPackage && updates::IsNewer(tag, PHOMIC_VERSION) && page.starts_with("https://github.com/Nordohm/Phomic/releases/"))
+        }
+
+        // PHOMIC_UPDATE_FILE: a file with what GitHub would answer, for the tests.
+        std::optional<std::string> ReleaseList()
+        {
+            if (const char* file = g_getenv("PHOMIC_UPDATE_FILE"))
             {
-                release.version = tag.starts_with('v') ? tag.substr(1) : tag;
-                release.page = page;
+                g_autofree char* text = nullptr;
+                gsize length = 0;
+                return g_file_get_contents(file, &text, &length, nullptr) ? std::optional(std::string(text, length)) : std::nullopt;
             }
+            return Download("api.github.com", "/repos/Nordohm/Phomic/releases?per_page=30");
         }
     }
 
@@ -294,9 +323,9 @@ namespace phomic
         g_task_set_task_data(task, release, nullptr);
         g_task_run_in_thread(task, [](GTask* task, void*, void* data, GCancellable*)
         {
-            if (const auto json = Download("api.github.com", "/repos/Nordohm/Phomic/releases/latest"))
+            if (const auto json = ReleaseList())
             {
-                ReadRelease(*json, *static_cast<Release*>(data));
+                ReadReleases(*json, *static_cast<Release*>(data));
             }
             g_task_return_boolean(task, TRUE);
         });

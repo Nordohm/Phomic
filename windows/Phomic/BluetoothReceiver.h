@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LossAlert.h"
 #include "Protocol.h"
 #include "Resampler.h"
 #include "SourceArbiter.h"
@@ -46,6 +47,7 @@ namespace phomic
             double intervalMs = 0;     // Bluetooth connection interval, when Windows reports it
             std::wstring problem;      // e.g. Bluetooth turned off
             std::wstring lastDisconnect;
+            uint32_t losses = 0;       // sessions that ended as Ending::Lost
             std::wstring advertisingState;  // for Show details: what Windows says about the advertisement
         };
 
@@ -100,7 +102,7 @@ namespace phomic
         void UpdateInterval(winrt::Windows::Devices::Bluetooth::BluetoothLEDevice const& device, uint64_t generation);
 
         // Ends the session `generation` (if it's still the current one).
-        bool Drop(uint64_t generation, std::wstring const& reason, bool sendBye);
+        bool Drop(uint64_t generation, std::wstring const& reason, bool sendBye, Ending ending = Ending::Chosen);
         void Notify(std::wstring const& clientId, std::string text);
         static winrt::fire_and_forget NotifyClient(
             winrt::Windows::Devices::Bluetooth::GenericAttributeProfile::GattLocalCharacteristic control,

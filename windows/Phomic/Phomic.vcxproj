@@ -137,6 +137,7 @@
     <ClInclude Include="JitterBuffer.h" />
     <ClInclude Include="AutoGain.h" />
     <ClInclude Include="Limiter.h" />
+    <ClInclude Include="LossAlert.h" />
     <ClInclude Include="Denoiser.h" />
     <ClInclude Include="DeepFilter.h" />
     <ClInclude Include="AudioOutput.h" />
@@ -200,12 +201,13 @@
   </ItemGroup>
   <ItemGroup>
     <Image Include="Assets\Phomic.ico" />
+    <Image Include="Assets\PhomicMuted.ico" />
+    <Image Include="Assets\PhomicOff.ico" />
     <Image Include="Assets\PhomicTile.ico" />
     <Image Include="Assets\Phomic.svg" />
     <None Include="Assets\AppStoreBadge-Black.svg" />
     <None Include="Assets\AppStoreBadge-White.svg" />
-    <None Include="Assets\AppStoreQrCode-Light.jpg" />
-    <None Include="Assets\AppStoreQrCode-Dark.jpg" />
+    <None Include="Assets\AppStoreQrCode.jpg" />
   </ItemGroup>
   <ItemGroup>
     <Midl Include="MainWindow.idl">
@@ -317,8 +319,11 @@
     <Error Condition="!Exists('..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Windows.SDK.BuildTools.10.0.26100.4654\build\Microsoft.Windows.SDK.BuildTools.targets'))" />
     <Error Condition="!Exists('..\packages\Microsoft.Windows.ImplementationLibrary.1.0.240803.1\build\native\Microsoft.Windows.ImplementationLibrary.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Windows.ImplementationLibrary.1.0.240803.1\build\native\Microsoft.Windows.ImplementationLibrary.targets'))" />
   </Target>
-  <!-- DeepFilterNet's own compiler warnings aren't Phomic's: only cargo's exit code counts. -->
-  <Target Name="BuildDeepFilter" BeforeTargets="Link">
+  <!--
+    DeepFilterNet's own compiler warnings aren't Phomic's: only cargo's exit code counts.
+    Before CreateWinMD too: it links, before Link does, and a fresh clone doesn't have the library yet.
+  -->
+  <Target Name="BuildDeepFilter" BeforeTargets="CreateWinMD;Link">
     <Exec Command="$(Cargo) build --release --locked --config &quot;$(DeepFilterConfig)&quot; --manifest-path &quot;$(ProjectDir)..\DeepFilter\Cargo.toml&quot; --target-dir &quot;$(DeepFilterTargetDir)&quot;" IgnoreStandardErrorWarningFormat="true" />
   </Target>
 </Project>

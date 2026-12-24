@@ -600,7 +600,7 @@ namespace phomic
             else if (Now() - std::max(m_lastAudio, m_connectedAt) > kAudioTimeoutMs)
             {
                 const std::string device = m_device;
-                Drop("The Bluetooth connection was lost.", false);
+                Drop("The Bluetooth connection was lost.", false, Ending::Lost);
                 HangUp(device);
             }
         }
@@ -617,7 +617,7 @@ namespace phomic
     {
         if (!device.empty() && device == m_device)
         {
-            Drop("The Bluetooth connection was lost.", false);
+            Drop("The Bluetooth connection was lost.", false, Ending::Lost);
         }
         std::lock_guard guard(m_statusLock);
         m_status.connecting = false;
@@ -640,7 +640,7 @@ namespace phomic
         }
         else if (!m_device.empty())
         {
-            Drop("The Bluetooth connection was lost.", false);
+            Drop("The Bluetooth connection was lost.", false, Ending::Lost);
         }
     }
 
@@ -751,7 +751,7 @@ namespace phomic
     }
 
     // `sendBye`: the iPhone hangs up when it gets it, and doesn't try to come back.
-    void BluetoothLink::Drop(std::string const& reason, bool sendBye)
+    void BluetoothLink::Drop(std::string const& reason, bool sendBye, Ending ending)
     {
         if (m_device.empty())
         {
@@ -775,6 +775,7 @@ namespace phomic
             m_status.sampleRate = 0;
             m_status.msSinceAudio = UINT64_MAX;
             m_status.lastDisconnect = reason;
+            m_status.losses += ending == Ending::Lost;
         }
         Update(); // advertise again
     }

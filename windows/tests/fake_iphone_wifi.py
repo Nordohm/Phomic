@@ -5,29 +5,57 @@
 
 auto_gain checks automatic gain (on in Phomic unless you turned it off).
 
-Talks to 127.0.0.1:50505 (TCP control + UDP audio) and reads the PC window through UI
-Automation (read_phomic.ps1 next to this file) where the result only shows there.
+Talks to Phomic on 127.0.0.1 (TCP control + UDP audio), on port 50505 or the one it took because Windows
+refused that, and reads the PC window through UI Automation (read_phomic.ps1 next to this file) where the
+result only shows there.
 """
+import contextlib
+import functools
 import json
 import math
+import os
 import pathlib
 import random
 import re
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 import winreg
 
-HOST, PORT = "127.0.0.1", 50505
+HOST = "127.0.0.1"
+PORTS = (50505, 40505, 30505, 20505)  # kPorts in StreamServer.cpp
 HERE = pathlib.Path(__file__).parent
 HELLO = {"type": "hello", "version": 1, "name": "TestPhone", "sampleRate": 48000, "channels": 1, "frameSamples": 480}
 
 
+@functools.lru_cache
+def phomic_port():
+    """The TCP port Phomic listens on."""
+    script = "(Get-NetTCPConnection -State Listen -OwningProcess (Get-Process Phomic)[0].Id -ErrorAction SilentlyContinue).LocalPort"
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], capture_output=True, text=True).stdout.split()
+    if not out:
+        raise RuntimeError("Phomic isn't listening on any port")
+    return int(out[0])
+
+
+def refused(port, kind):
+    """True if Windows refuses this port to everyone, as it does with the ones it set aside."""
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        try:
+            s.bind(("0.0.0.0", port))
+        except OSError as error:
+            return error.winerror == 10013
+    return False
+
+
 class Conn:
     def __init__(self):
-        self.s = socket.create_connection((HOST, PORT), timeout=3)
+        self.s = socket.create_connection((HOST, phomic_port()), timeout=3)
         self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf = b""
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -98,6 +126,41 @@ class Conn:
                 pass
 
 
+@contextlib.contextmanager
+def talking(phone):
+    """Keeps sound and pings coming from the phone inside the block: reading the PC window can take seconds."""
+    stop = threading.Event()
+
+    def send():
+        with contextlib.suppress(OSError):  # the PC hung up
+            while not stop.is_set():
+                phone.send({"type": "ping", "id": 0, "rtt": 3})
+                phone.audio(50)
+    sender = threading.Thread(target=send)
+    sender.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        sender.join()
+
+
+def click_while_talking(phone, name):
+    """Clicks a button in the PC window while the phone stays in touch: the click can take longer than the PC waits
+    for a silent one. Returns the PC's answer, past those to its pings. The phone listens meanwhile, since what it
+    hasn't read when it sends to a PC that hung up is lost."""
+    clicked = []
+    clicker = threading.Thread(target=lambda: clicked.append(click(name)))
+    end = time.time() + 15
+    with talking(phone):
+        clicker.start()
+        got = {"type": "pong"}
+        while isinstance(got, dict) and got.get("type") == "pong" and time.time() < end:
+            got = phone.line(max(0.1, end - time.time()))
+    clicker.join()
+    return clicked[0], got
+
+
 def window_text():
     out = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "read_phomic.ps1"), "-All"],
                          capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -116,6 +179,39 @@ $b = $w.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $n)
 if ($b) {{ $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'clicked' }} else {{ 'missing' }}
 """
     return subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], capture_output=True, text=True).stdout.strip()
+
+
+def leave_window():
+    """Phomic only sends a notification when its window isn't the one in front: minimizes it. (Its texts can still be
+    read. Shown again without the focus, it was in front all the same.)"""
+    script = """
+$t = Add-Type -PassThru -Name Win -Namespace Test -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);'
+$h = (Get-Process Phomic | Select-Object -First 1).MainWindowHandle
+if ($h -ne 0) { [void]$t::ShowWindow($h, 6) }
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-Command", script], capture_output=True)
+
+
+def alert():
+    """What Phomic's notification says; empty if there's none. From the file where Windows keeps the ones it shows:
+    on the screen they're gone after some seconds."""
+    file = pathlib.Path(os.environ["LOCALAPPDATA"], "Microsoft", "Windows", "Notifications", "wpndatabase.db")
+    with contextlib.closing(sqlite3.connect(f"{file.as_uri()}?mode=ro", uri=True, timeout=2)) as database:
+        rows = database.execute("SELECT Payload FROM Notification WHERE Type = 'toast' "
+                                "AND CAST(Payload AS TEXT) LIKE '%>Lost connection to %'").fetchall()
+    texts = (bytes(p).decode("utf-8", "replace") if isinstance(p, bytes) else p for p, in rows)
+    return "\n".join(line for text in texts for line in re.findall(r"<text[^>]*>([^<]*)</text>", text))
+
+
+def wait_for_alert(fragment, seconds=9.0):
+    """A notification with this text, or with "" that there's none any more."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        text = alert()
+        if fragment in text if fragment else not text:
+            return True
+        time.sleep(0.2)
+    return False
 
 
 def wait_for_text(fragment, seconds=4.0):
@@ -189,9 +285,15 @@ def t_hello_timeout():
     return closed and 4.0 < took < 7.0, f"no hello: closed after {took:.1f} s (expect ~5)"
 
 
+def t_port():
+    skipped = [p for p in PORTS[:PORTS.index(phomic_port())] if refused(p, socket.SOCK_STREAM) or refused(p, socket.SOCK_DGRAM)]
+    expected = PORTS[len(skipped)]
+    return phomic_port() == expected, f"listens on {phomic_port()}, refused by Windows: {skipped or 'none'}"
+
+
 def t_welcome():
     c = Conn(); reply = c.welcome(); c.send({"type": "bye"}); c.close()
-    ok = (isinstance(reply, dict) and reply.get("type") == "welcome" and reply.get("udpPort") == PORT and reply.get("session")
+    ok = (isinstance(reply, dict) and reply.get("type") == "welcome" and reply.get("udpPort") == phomic_port() and reply.get("session")
           and len(reply.get("pcId", "")) == 8 and "transport" not in reply)
     return ok, f"welcome over Wi-Fi has udpPort and no transport ({reply})"
 
@@ -204,8 +306,8 @@ def t_ping():
 
 def t_audio_and_mute():
     c = Conn(); c.welcome()
-    c.audio(60)
-    streaming = wait_for_text("Streaming from TestPhone", 2)
+    with talking(c):
+        streaming = wait_for_text("Streaming from TestPhone")
     c.audio(30, session=c.session + 1)  # wrong session: ignored, so audio "stops"
     c.send({"type": "mute", "muted": True}); c.send({"type": "ping", "id": 1, "rtt": 3})
     muted = wait_for_text("TestPhone is muted", 3)
@@ -227,6 +329,38 @@ def t_lost_contact():
     return got == {"type": "bye"} and 5.5 < took < 8 and shown, f"silent phone: {got} after {took:.1f} s (expect bye ~6 s)"
 
 
+def t_alert_lost():
+    """Gone without a goodbye: a notification says so after some seconds, until the iPhone is back."""
+    leave_window()
+    c = Conn(); c.welcome(); time.sleep(0.5)
+    before = wait_for_alert("", 3)
+    c.close(); start = time.time()
+    said = wait_for_alert("Lost connection to TestPhone"); took = time.time() - start
+    c = Conn(); c.welcome()
+    taken_back = wait_for_alert("", 3)
+    c.send({"type": "bye"}); c.close()
+    return before and said and took > 4.5 and taken_back, f"said: {said} after {took:.1f} s (expect 5 or more), taken back: {taken_back}"
+
+
+def t_alert_quiet():
+    """Nothing is said about an iPhone that hung up, was disconnected here, or came back quickly."""
+    leave_window()
+    said = []
+    for how in ("bye", "Disconnect", "back in 2 s"):
+        c = Conn(); c.welcome(); time.sleep(0.5)
+        if how == "bye":
+            c.send({"type": "bye"})
+        elif how == "Disconnect":
+            click("Disconnect"); c.line(3)
+        c.close()
+        if how == "back in 2 s":
+            time.sleep(2)
+            c = Conn(); c.welcome(); time.sleep(0.5); c.send({"type": "bye"}); c.close()
+        if wait_for_alert("Lost", 7):
+            said.append(how)
+    return not said, f"said something after: {said or 'none of them'}"
+
+
 def t_newest_wins():
     a = Conn(); a.welcome()
     b = Conn(); rb = b.welcome(dict(HELLO, name="SecondPhone"))
@@ -245,16 +379,15 @@ def t_long_line():
 
 def t_disconnect_button():
     c = Conn(); c.welcome(); c.audio(20)
-    clicked = click("Disconnect")
-    got = c.line(3); c.close()
+    clicked, got = click_while_talking(c, "Disconnect"); c.close()
     return clicked == "clicked" and got == {"type": "bye"}, f"PC's Disconnect ({clicked}): {got}"
 
 
 def t_switch_button():
     c = Conn(); c.welcome(); c.audio(20)
     time.sleep(0.5)
-    clicked = click("Switch to Bluetooth")  # while Wi-Fi is in use
-    got = c.line(3); c.send({"type": "bye"}); c.close()
+    clicked, got = click_while_talking(c, "Switch to Bluetooth")  # while Wi-Fi is in use
+    c.send({"type": "bye"}); c.close()
     return clicked == "clicked" and got == {"type": "switch", "transport": "bluetooth"}, f"Switch ({clicked}): {got}"
 
 
@@ -304,8 +437,8 @@ def t_auto_gain():
     return gain is not None and 10 <= gain <= 15, f"automatic gain now {gain} dB (expect ~+12)"
 
 
-TESTS = [t_not_hello, t_garbage, t_wrong_field_type, t_wrong_version, t_wrong_format, t_hello_timeout, t_welcome,
-         t_ping, t_audio_and_mute, t_bye_from_phone, t_lost_contact, t_newest_wins, t_long_line,
+TESTS = [t_not_hello, t_garbage, t_wrong_field_type, t_wrong_version, t_wrong_format, t_hello_timeout, t_port, t_welcome,
+         t_ping, t_audio_and_mute, t_bye_from_phone, t_lost_contact, t_alert_lost, t_alert_quiet, t_newest_wins, t_long_line,
          t_disconnect_button, t_switch_button, t_pairing, t_auto_gain]
 
 if __name__ == "__main__":

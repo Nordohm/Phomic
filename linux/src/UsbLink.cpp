@@ -336,7 +336,7 @@ namespace phomic
         if (n <= 0)
         {
             // usbmuxd stops when the last iPhone is unplugged.
-            EndSession("The iPhone was unplugged.", false, 0);
+            EndSession("The iPhone was unplugged.", false, 0, Ending::Lost);
             CloseListen();
             return;
         }
@@ -375,7 +375,7 @@ namespace phomic
                 m_devices.erase(known);
                 if (m_session >= 0 && m_sessionDevice == id)
                 {
-                    EndSession("The iPhone was unplugged.", false, 0);
+                    EndSession("The iPhone was unplugged.", false, 0, Ending::Lost);
                 }
             }
         }
@@ -478,7 +478,7 @@ namespace phomic
         }
         if (n <= 0)
         {
-            EndSession("The iPhone disconnected.", false, kRetryMs);
+            EndSession("The iPhone disconnected.", false, kRetryMs, Ending::Lost);
             return;
         }
         m_lastRx = Now();
@@ -501,7 +501,7 @@ namespace phomic
                 protocol::Audio audio;
                 if (!protocol::ParseAudio(reinterpret_cast<const uint8_t*>(m_rx.data() + pos), kPacketBytes, audio))
                 {
-                    EndSession("The iPhone sent invalid data.", true, kAfterByeMs);
+                    EndSession("The iPhone sent invalid data.", true, kAfterByeMs, Ending::Lost);
                     return;
                 }
                 HandleAudio(audio);
@@ -514,7 +514,7 @@ namespace phomic
             {
                 if (m_rx.size() - pos > 64 * 1024)
                 {
-                    EndSession("The iPhone sent invalid data.", true, kAfterByeMs);
+                    EndSession("The iPhone sent invalid data.", true, kAfterByeMs, Ending::Lost);
                     return;
                 }
                 break;
@@ -636,7 +636,7 @@ namespace phomic
         }
         else if (Now() - m_lastRx > kClientTimeoutMs)
         {
-            EndSession("Lost contact with the iPhone.", true, kRetryMs);
+            EndSession("Lost contact with the iPhone.", true, kRetryMs, Ending::Lost);
         }
         else if (!m_arbiter.Owns(Source::Usb))
         {
@@ -648,7 +648,7 @@ namespace phomic
     }
 
     // `reason` is empty for a connection that never became a session (no hello).
-    void UsbLink::EndSession(std::string const& reason, bool sendBye, uint64_t retryAfterMs)
+    void UsbLink::EndSession(std::string const& reason, bool sendBye, uint64_t retryAfterMs, Ending ending)
     {
         if (m_session < 0)
         {
@@ -690,5 +690,6 @@ namespace phomic
         {
             m_status.lastDisconnect = reason;
         }
+        m_status.losses += ending == Ending::Lost;
     }
 }

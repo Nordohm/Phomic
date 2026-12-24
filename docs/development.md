@@ -104,6 +104,9 @@ default). You don't need to create a project in Visual Studio; it's already in `
   "Phomic" for the current kind of network if none covers it). The window rereads the rules every 10 s while it's
   open, so a fix in Windows' own settings shows too. `PHOMIC_FIREWALL_EXE=<path>` makes it check another copy's
   rules (for testing).
+- Windows can set port 50505 aside for WSL, Docker or Hyper-V (`netsh int ipv4 show excludedportrange protocol=tcp`)
+  and then refuses it with error 10013. Phomic takes 40505, 30505 or 20505 instead, since Windows picks those blocks
+  from 49152 up. iPhones find the port through Bonjour, and *Show details* has it for connecting by address.
 - Bluetooth needs no pairing. With the **Bluetooth** switch on, the PC publishes Phomic's Bluetooth service and
   waits: the iPhone connects to it, the way a phone connects to headphones. The PC never scans or retries.
 - **USB** goes through Apple's USB service (*usbmux*, from the [Apple Devices](https://apps.microsoft.com/detail/9NP83LWLPZ9K)
@@ -130,9 +133,10 @@ default). You don't need to create a project in Visual Studio; it's already in `
   background agent in the Apple Devices package (`AMPDevicesAgent`, a COM server), which starts it the way the
   Apple Devices window does. That's undocumented, hence the button as a fallback. A service started while an
   iPhone was already plugged in sometimes misses it; then the row asks to plug it in again.
-- **Tray:** Phomic has a tray icon (click: open the window; right-click: *Open* / *Quit*; the tooltip shows
-  the status). At the bottom of the window, both on by default (since 1.3), so the microphone is there when it's
-  wanted:
+- **Tray:** Phomic has a tray icon (click: open the window; right-click: *Open* / *Quit*; the tooltip shows the
+  status). Its picture says whether the microphone works (since 1.4): blue while an iPhone is connected, red with a
+  slash while it's muted, grey while none is connected. At the bottom of the window, both on by default (since 1.3),
+  so the microphone is there when it's wanted:
   - *Keep app running in tray when closing* makes the close button hide the window. *Quit* in the tray menu
     exits.
   - *Launch app in tray when Windows starts* adds Phomic to your sign-in apps (`HKCU\…\Run`, no admin rights). It
@@ -141,6 +145,15 @@ default). You don't need to create a project in Visual Studio; it's already in `
     earlier version keeps what they had, since no entry may mean they turned it off.
 
   Starting Phomic again while it runs opens the existing window.
+- **When the iPhone drops out** (since 1.4), a notification says so, because Phomic is mostly in the tray and nobody
+  notices they talk on without a microphone. Only for a real loss (`Ending::Lost`): no contact for 6 s, unplugged, or a
+  connection that closed without the iPhone's "bye". Not when someone hung up, on either side, or another connection
+  took over. It waits 5 s first (`LossAlert.h`), since the iPhone reconnects by itself, on Wi-Fi after 2 s; and it's
+  taken back when the iPhone is there again. None while Phomic's window is in front, which says it already. The
+  iPhone app sends no "bye" when it's swiped away in the app switcher, so that counts as a loss too. There's no
+  setting: Windows and GNOME have one for each app's notifications. On Windows it comes from the tray icon
+  (`Shell_NotifyIcon`), which needs no registration; Windows shows it as a banner for some seconds and doesn't keep it
+  in its notification list.
 - The window is 600 logical pixels wide and never taller than its content. By itself it's at most three quarters
   of the screen's height, and the rest scrolls (as tall as the content, it filled a 1080p screen); you can pull it
   taller, up to the content. It follows the content (for example when *Show details* opens) unless you changed its
@@ -188,14 +201,16 @@ default). You don't need to create a project in Visual Studio; it's already in `
   +30 dB; it starts where it was last time). Turn it off to set *Gain* yourself (-12 to +30 dB, 0 = as the iPhone
   sends it). Either way a limiter keeps the result under -1 dBFS: loud parts are turned down for a moment instead
   of clipping, and the level shows *limiting* while it does.
-- **Updates:** shortly after starting and then twice a day, Phomic asks GitHub for its latest release. If that's
-  newer, a banner at the top offers it; closing it hides it until the next version. *Update* downloads the
-  release's installer (only from Phomic's own releases), checks it against the SHA-256 GitHub lists for it, runs it
-  with `/SILENT /RESTARTPHOMIC=1` (a small progress window; Setup closes Phomic and starts the new one) and quits.
-  The next check (15 s after the new one starts) deletes the downloaded installer from the temp folder.
-  A copy not set up by the installer (no `unins000.exe` next to it, like the portable zip) gets *Download*, which
-  opens the release page. For testing, `PHOMIC_UPDATE_URL` points the check at another URL, and
-  `PHOMIC_UPDATE_DRY_RUN=1` stops before running the installer.
+- **Updates:** shortly after starting and then twice a day, Phomic asks GitHub for its releases, and looks at the
+  newest one that has an installer for Windows (since 1.4; before, at GitHub's latest one, whatever was in it: so a
+  release for Linux alone mustn't be marked as the latest while people still use 1.3). If that's newer, a banner at
+  the top offers it; closing it hides it until the next version. *Update* downloads the release's installer (only from
+  Phomic's own releases), checks it against the SHA-256 GitHub lists for it, runs it with `/SILENT /RESTARTPHOMIC=1`
+  (a small progress window; Setup closes Phomic and starts the new one) and quits. The next check (15 s after the new
+  one starts) deletes the downloaded installer from the temp folder. A copy not set up by the installer (no
+  `unins000.exe` next to it, like the portable zip) gets *Download*, which opens the release page. For testing,
+  `PHOMIC_UPDATE_URL` points the check at another URL (a list of releases), and `PHOMIC_UPDATE_DRY_RUN=1` stops before
+  running the installer.
 - *Show details* under *Connection* lists the stream (link, audio format, packets and loss, buffer,
   interruptions) while an iPhone is connected, and this PC's name, addresses, port and Bluetooth state.
 - *Give feedback* in the footer opens a new issue on GitHub with the feedback form
@@ -203,9 +218,10 @@ default). You don't need to create a project in Visual Studio; it's already in `
   ids are what the link fills, in both apps.
 - Icon: an iPhone as the capsule of a microphone, drawn on a 24-pixel grid so it stays readable at taskbar size.
   Windows shows it in two forms: white on a blue squircle like the iPhone app (`PhomicTile.ico`: Explorer, Start,
-  taskbar, Alt+Tab, the installer) and the glyph alone (`Phomic.ico`: title bar and tray). Source:
-  `windows/Phomic/Assets/Phomic.svg`, in two groups (`phone` and `stand`); `python make-icons.py` makes both
-  `.ico` files, `PhomicTile.svg` and the iPhone icon's layers from it (see *The icon* under the iOS app).
+  taskbar, Alt+Tab, the installer) and the glyph alone (`Phomic.ico`: title bar and tray; `PhomicMuted.ico` and
+  `PhomicOff.ico` are the tray's other two). Source: `windows/Phomic/Assets/Phomic.svg`, in two groups (`phone` and
+  `stand`); `python make-icons.py` makes the `.ico` files, `PhomicTile.svg`, the Linux app's symbolic icons and the
+  iPhone icon's layers from it (see *The icon* under the iOS app).
 
 - **Tests** (`windows/tests/`, Python 3, nothing to install) play the iPhone against the running PC app on the
   same computer, and read its window through UI Automation:
@@ -217,7 +233,12 @@ default). You don't need to create a project in Visual Studio; it's already in `
     retries and how fast a listening iPhone is picked up, bad data, unplugging, Wi-Fi and USB taking over from each
     other, and Apple's service going away and coming back.
 
-  Both take test names to run only some. They take over the PC app's connection while they run.
+  - `python -I windows/tests/fake_releases.py <Phomic.exe>` stands in for GitHub: which releases Phomic offers as an
+    update. It starts Phomic itself.
+
+  The first two take test names to run only some. They take over the PC app's connection while they run. On a PC without
+  Bluetooth or Apple Devices, or with the firewall in the way, *switch_button*, *switch_here* and *service_gone* fail:
+  what they look for isn't in the window then.
 
 Code map:
 
@@ -238,16 +259,16 @@ Code map:
 | `Denoiser.h`, `DeepFilter.h` | Noise suppression: RNNoise or DeepFilterNet in 10 ms blocks, and the C interface to `windows/DeepFilter` |
 | `MainWindow.*` | UI, including the update check |
 | `App.xaml` | Shared styles, and a CheckBox template with a plain check mark (WinUI's animated one sometimes showed a stray "-") |
-| `TrayIcon.*`, `Startup.h` | Tray icon and menu; *Start with Windows* (Run key) |
+| `LossAlert.h` | When to say that the iPhone is gone |
+| `TrayIcon.*`, `Startup.h` | Tray icon, its menu and notifications; *Start with Windows* (Run key) |
 | `Settings.*` | Preferences in `HKCU\Software\Phomic` |
 
 ## Linux app
 
 The Windows app's features in a GNOME window, from its own code. The two share what doesn't touch the system: the
-jitter buffer, resampler, automatic gain, limiter and noise suppression (`windows/Phomic/`), and Opus, RNNoise and
-DeepFilterNet (`windows/third_party/`). Meson compiles those from where they are; `pch.h` leaves Windows' headers out
-on Linux. The version is the Windows app's too (`Version.h`): they're released together, since the Windows app offers
-an update as soon as GitHub's latest release is newer than itself.
+jitter buffer, resampler, automatic gain, limiter, noise suppression and the lost-iPhone alert's timing
+(`windows/Phomic/`), and Opus, RNNoise and DeepFilterNet (`windows/third_party/`). Meson compiles those from where
+they are; `pch.h` leaves Windows' headers out on Linux. The version is the Windows app's too (`Version.h`).
 
 Requirements (Ubuntu 26.04):
 
@@ -283,17 +304,20 @@ sudo apt install --no-install-recommends g++ meson pkgconf cargo libadwaita-1-de
   undoes a change Phomic made. Found with BlueZ 5.85 on Ubuntu 26.04 and an iPhone, 22 Dec 2026. Run from the build
   folder, Phomic has no **Fix** button: the helper has to be installed.
 - **Closing the window** ends the window, not Phomic (a setting, as on Windows). The tray icon is a
-  StatusNotifierItem, which Ubuntu shows; GNOME by itself has no tray, and Phomic then runs without an icon. Opening
-  Phomic again brings the window back. *Launch at login* is an entry in `~/.config/autostart`, on by default.
+  StatusNotifierItem, which Ubuntu shows; GNOME by itself has no tray, and Phomic then runs without an icon. Panels
+  paint it in their own colour, so its three pictures differ in shape: as it is, with a slash (muted) and faint (no
+  iPhone). Opening Phomic again brings the window back. *Launch at login* is an entry in `~/.config/autostart`, on by
+  default.
 - **Settings** are in `~/.config/phomic/settings.ini`, under the Windows app's names.
 - **Command line:** `phomic --tray` starts it without a window, `--quit` closes it, and `--status` prints what it's
   doing as JSON.
-- **Updates:** Phomic asks GitHub as the Windows app does, and offers *Download* (the release page) if a newer release
-  has a `.deb`.
+- **Updates:** Phomic asks GitHub as the Windows app does, and offers *Download* (the release page) for the newest
+  release with a `.deb`, if it's newer. A release for Windows alone is no update here.
 - **Tests:** `python3 -I linux/tests/run_tests.py linux/build/phomic`. The fake iPhones are the Windows app's
-  (`windows/tests/`), plus a fake BlueZ and recordings from the microphone. Phomic runs with a session bus, settings,
-  ports and a (Broadway) display of its own, so nothing opens on the screen. `PHOMIC_PORT`, `PHOMIC_USBMUX_PORT`
-  and `PHOMIC_BLUEZ_CONFIG` are what make that possible.
+  (`windows/tests/`), plus a fake BlueZ, a fake desktop that collects notifications, and recordings from the
+  microphone. Phomic runs with a session bus, settings, ports and a (Broadway) display of its own, so nothing opens on
+  the screen. `PHOMIC_PORT`, `PHOMIC_USBMUX_PORT`, `PHOMIC_BLUEZ_CONFIG` and `PHOMIC_UPDATE_FILE` are what make that
+  possible.
 
 | File | What it does |
 |---|---|
@@ -303,7 +327,7 @@ sudo apt install --no-install-recommends g++ meson pkgconf cargo libadwaita-1-de
 | `UsbLink.*` | USB: watches usbmuxd for iPhones and connects to Phomic on them |
 | `BluetoothLink.*` | Bluetooth LE: the GATT service and its advertisement in BlueZ, Opus decoding |
 | `PhoneMessages.*`, `Pairing.h` | The iPhone's messages; this PC's id and the pairing code |
-| `Window.*`, `Tray.*` | The window; the tray icon and its menu |
+| `Window.*`, `Tray.*` | The window; the tray icon, its pictures and its menu |
 | `System.*`, `Config.*` | Launching at login, the firewall, BlueZ's setting, the update check; the settings file |
 | `main.cpp` | The application: command line, one running copy, actions, opening and closing the window |
 

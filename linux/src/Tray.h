@@ -17,7 +17,15 @@ namespace phomic
         Tray(Tray const&) = delete;
         Tray& operator=(Tray const&) = delete;
 
+        enum class Icon
+        {
+            Off,   // no iPhone connected
+            Live,
+            Muted,
+        };
+
         bool IsShown() const { return m_shown; }
+        void SetIcon(Icon icon);
         void SetTooltip(std::string const& text);
 
     private:
@@ -26,6 +34,7 @@ namespace phomic
         static GVariant* OnGetProperty(GDBusConnection*, const char*, const char*, const char* interface, const char* name,
             GError** error, void* data);
         void Register();
+        void Changed(char const* signal);
 
         GDBusConnection* m_bus;
         std::function<void()> m_open;
@@ -35,6 +44,7 @@ namespace phomic
         guint m_menu = 0;
         guint m_watch = 0;
         bool m_shown = false;
+        Icon m_icon = Icon::Off;
         std::string m_tooltip = "Phomic";
     };
 }

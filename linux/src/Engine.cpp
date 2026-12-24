@@ -103,6 +103,11 @@ namespace phomic
         s.live = s.wifi.connected || s.bluetooth.connected || s.usb.connected;
         s.muted = s.wifi.connected ? s.wifi.muted : s.usb.connected ? s.usb.muted : s.bluetooth.muted;
         s.phone = s.wifi.connected ? s.wifi.clientName : s.usb.connected ? s.usb.deviceName : s.bluetooth.deviceName;
+        if (s.live)
+        {
+            s.lastPhone = s.phone;
+        }
+        s.losses = s.wifi.losses + s.bluetooth.losses + s.usb.losses;
         s.msSinceAudio = s.wifi.connected ? s.wifi.msSinceAudio : s.usb.connected ? s.usb.msSinceAudio : s.bluetooth.msSinceAudio;
         s.microphoneError = m_microphone.HasFailed() ? m_microphone.LastError() : std::string();
         m_chain.SetLive(s.live);

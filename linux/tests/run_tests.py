@@ -32,6 +32,7 @@ sys.path[:0] = [str(HERE.parents[1] / "windows" / "tests"), str(HERE)]
 import fake_iphone_wifi as wifi  # noqa: E402
 import fake_usbmux as usb  # noqa: E402
 import fake_bluez  # noqa: E402
+import fake_desktop  # noqa: E402
 
 
 GROUP_NAMES = ("wifi", "usb", "mic", "bluetooth")
@@ -42,7 +43,8 @@ class Phomic:
 
     def __init__(self, program, group):
         number = GROUP_NAMES.index(group)
-        wifi.PORT = 50515 + number
+        port = 20515 + number  # below the ports Linux gives to outgoing connections
+        wifi.phomic_port = lambda: port
         usb.MUX_PORT = 27115 + number
         self.program = str(pathlib.Path(program).resolve())
         self.folder = pathlib.Path(tempfile.mkdtemp(prefix="phomic-test-"))
@@ -51,6 +53,8 @@ class Phomic:
         (self.folder / "phomic" / "settings.ini").write_text(f"[Phomic]\nBluetooth={int(group == 'bluetooth')}\n")
         self.bluez_config = self.folder / "bluez.conf"  # instead of this PC's own
         self.bluez_config.write_text("[GATT]\nClient = false\n")
+        self.releases = self.folder / "releases.json"  # what GitHub would answer about releases
+        self.releases.write_text("[]")
         self.display = f":{17 + number}"
         self.broadway = subprocess.Popen(["gtk4-broadwayd", "--address", "127.0.0.1", "--port", str(8117 + number), self.display],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -63,18 +67,19 @@ class Phomic:
         self.env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=self.bus.stdout.readline().strip(), GDK_BACKEND="broadway",
                         BROADWAY_DISPLAY=self.display, XDG_CONFIG_HOME=str(self.folder), GTK_A11Y="none",
                         ADW_DISABLE_PORTAL="1", GDK_DEBUG="no-portals",
-                        PHOMIC_USBMUX_PORT=str(usb.MUX_PORT), PHOMIC_PORT=str(wifi.PORT),
-                        PHOMIC_BLUEZ_CONFIG=str(self.bluez_config))
+                        PHOMIC_USBMUX_PORT=str(usb.MUX_PORT), PHOMIC_PORT=str(port),
+                        PHOMIC_BLUEZ_CONFIG=str(self.bluez_config), PHOMIC_UPDATE_FILE=str(self.releases))
         if group == "bluetooth":
             # The same bus is its system bus too, with the fake BlueZ on it.
             self.env["DBUS_SYSTEM_BUS_ADDRESS"] = self.env["DBUS_SESSION_BUS_ADDRESS"]
             self.bluez = fake_bluez.FakeBluez(self.env["DBUS_SESSION_BUS_ADDRESS"])
+        self.desktop = fake_desktop.FakeDesktop(self.env["DBUS_SESSION_BUS_ADDRESS"], APP)
         self.app = None
         time.sleep(0.5)
         self.start()
 
-    def start(self):
-        self.app = subprocess.Popen([self.program], env=self.env)
+    def start(self, *arguments):
+        self.app = subprocess.Popen([self.program, *arguments], env=self.env)
         for _ in range(50):
             if self.status():
                 return
@@ -132,6 +137,13 @@ def window_text():
     return "\n".join("Text: " + line for line in lines) + f"\nText: Now {round(s.get('gainDb', 0)):+d} dB"
 
 
+def to_tray():
+    """Without a window. The Broadway display's always counts as the one in front."""
+    if phomic.status()["window"] == "open":
+        phomic.stop()
+        phomic.start("--tray")
+
+
 def click(name):
     done = (phomic.action("disconnect") if name == "Disconnect" else
             phomic.action("switch", f"<'{name.removeprefix('Switch to ').replace('-', '').lower()}'>"))
@@ -140,6 +152,8 @@ def click(name):
 
 wifi.window_text = window_text
 wifi.click = click
+wifi.alert = lambda: phomic.desktop.text()
+wifi.leave_window = lambda: to_tray()
 wifi.phomic_running = lambda: phomic.app.poll() is None
 wifi.set_pairing = lambda required: int(phomic.set("RequirePairingCode", int(required)))
 wifi.pairing_code = lambda: phomic.settings()["Phomic"]["PairingCode"]
@@ -231,7 +245,7 @@ def tone(samples, hz):
     return 20 * math.log10(max(math.hypot(re, im) / math.sqrt(2), 1e-9)), 20 * math.log10(max(total, 1e-9))
 
 
-def stream_while(seconds, work, make=None):
+def stream_while(seconds, work):
     """Runs `work` while a fake iPhone streams a 440 Hz tone, with even timing."""
     phone = wifi.Conn(); phone.welcome()
     stop = threading.Event()
@@ -368,12 +382,15 @@ def t_ble_buttons():
 
 
 def t_ble_out_of_range():
+    to_tray()
     b, _ = connected()
+    time.sleep(0.5)
     b.gone()
     shown = wifi.wait_for_text("The Bluetooth connection was lost.", 2)
     b.subscribe(False)
     back = b.advertised()
-    return shown and bool(back), f"PC says so: {shown}, advertised again: {bool(back)}"
+    said = wifi.wait_for_alert("Lost connection to BluePhone")
+    return shown and bool(back) and said, f"PC says so: {shown}, and in a notification: {said}, advertised again: {bool(back)}"
 
 
 def t_ble_second_iphone():
@@ -494,10 +511,83 @@ def t_ble_helper():
         f"{len(cases)} files, failed: {failed or 'none'}, left behind: {leftovers}, calls: {set(calls.read_text().splitlines())}"
 
 
+def t_tray_icon():
+    """The icon follows the iPhone, and each of its pictures is there."""
+    desktop = phomic.desktop
+    names = {"off": f"{APP}-off-symbolic", "live": f"{APP}-symbolic", "muted": f"{APP}-muted-symbolic"}
+    missing = [name for name in names.values() if not (HERE.parent / "data" / f"{name}.svg").exists()]
+    seen = []
+
+    def expect(state):
+        before = desktop.icon_changes
+        change = steps[state]
+        change()
+        ok = fake_bluez.wait(lambda: desktop.tray("IconName") == names[state], 2)
+        seen.append(f"{state}: {bool(ok) and (desktop.icon_changes == before + 1 or state == 'off' and before == start)}")
+    start = desktop.icon_changes
+    phone = None
+
+    def connect():
+        nonlocal phone
+        phone = wifi.Conn(); phone.welcome()
+    steps = {"off": lambda: None, "live": connect, "muted": lambda: phone.send({"type": "mute", "muted": True})}
+    expect("off"); expect("live"); expect("muted")
+    steps["live"] = lambda: phone.send({"type": "mute", "muted": False})
+    expect("live")
+    steps["off"] = lambda: (phone.send({"type": "bye"}), phone.close())
+    expect("off")
+    return not missing and all(s.endswith("True") for s in seen), f"{seen}, missing pictures: {missing or 'none'}"
+
+
+def t_alert_opens():
+    """A click on the notification opens the window, and with the window in front there is none."""
+    to_tray()
+    phone = wifi.Conn(); phone.welcome(); time.sleep(0.5); phone.close()
+    said = wifi.wait_for_alert("Lost connection to TestPhone\nThe microphone is silent until it reconnects.")
+    action = next(iter(phomic.desktop.notifications.values()), {}).get("default-action", "")
+    phomic.action(action.removeprefix("app."))
+    opened = fake_bluez.wait(lambda: phomic.status()["window"] == "open", 3)
+    phone = wifi.Conn(); phone.welcome(); time.sleep(0.5); phone.close()
+    again = wifi.wait_for_alert("", 2) and wifi.wait_for_alert("Lost", 7)
+    return said and action == "app.open" and bool(opened) and not again, \
+        f"said: {said}, action: {action}, window opened: {bool(opened)}, said with the window in front: {again}"
+
+
+def t_updates():
+    """Only a newer release with a package for Linux counts, whatever else is out for Windows."""
+    version = subprocess.run([phomic.program, "--version"], capture_output=True, text=True).stdout.split()[1]
+    major = int(version.split(".")[0])
+    page = "https://github.com/Nordohm/Phomic/releases/tag/"
+
+    def release(tag, *files, url=page, **more):
+        return dict({"tag_name": tag, "html_url": url + tag, "assets": [{"name": name} for name in files]}, **more)
+    windows, linux = release(f"v{major + 3}.0.0", "Phomic-Setup.exe"), release(f"v{major + 1}.2.0", "x.exe", "phomic_amd64.deb")
+    cases = [
+        ([], ""), ([windows], ""), ([windows, linux], f"{major + 1}.2.0"), ([linux, windows], f"{major + 1}.2.0"),
+        ([linux, release(f"v{major + 1}.10.0", "a.deb"), release(f"v{major + 1}.9.0", "a.deb")], f"{major + 1}.10.0"),
+        ([release("v" + version, "a.deb"), release("v0.9.0", "a.deb")], ""),
+        ([release(f"v{major + 5}.0.0", "a.deb", draft=True), release(f"v{major + 5}.0.0", "a.deb", prerelease=True)], ""),
+        ([release(f"v{major + 5}.0.0", "a.deb", url="https://example.com/")], ""),
+        ([release("nightly", "a.deb"), 7, {"assets": 5}, {"tag_name": None}, linux], f"{major + 1}.2.0"),
+        ({"message": "API rate limit exceeded"}, ""),
+    ]
+    wrong = []
+    for answer, expected in cases:
+        phomic.stop()
+        phomic.releases.write_text(json.dumps(answer))
+        phomic.start()
+        time.sleep(0.4)
+        offered = phomic.status().get("update")
+        if offered != expected:
+            wrong.append((expected, offered))
+    phomic.releases.write_text("[]")
+    return not wrong, f"{len(cases)} answers from GitHub, wrong: {wrong or 'none'}"
+
+
 GROUPS = {
-    "wifi": wifi.TESTS,
+    "wifi": [test for test in wifi.TESTS if test is not wifi.t_port],  # only Windows refuses ports
     "usb": [globals().get(test.__name__, test) for test in usb.TESTS] + [t_slows_down],
-    "mic": [t_mic_sound, t_mic_silent, t_mic_noise],
+    "mic": [t_mic_sound, t_mic_silent, t_mic_noise, t_tray_icon, t_alert_opens, t_updates],
     "bluetooth": [t_ble_published, t_ble_welcome, t_ble_late_subscription, t_ble_audio, t_ble_buttons, t_ble_out_of_range,
                   t_ble_second_iphone, t_ble_wifi_takes_over, t_ble_power, t_ble_service_restarts, t_ble_needs_the_setting, t_ble_helper, t_ble_pairing],
 }

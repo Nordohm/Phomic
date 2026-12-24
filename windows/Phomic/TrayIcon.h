@@ -2,7 +2,8 @@
 
 namespace phomic
 {
-    // The Phomic icon in the notification area ("tray"), with Open / Quit on right-click.
+    // The Phomic icon in the notification area ("tray"), with Open / Quit on right-click, and the
+    // notifications that come from it.
     //
     // It owns a small hidden window that receives the icon's clicks, re-adds the icon
     // when Explorer restarts, and lets a second copy of Phomic bring this one forward
@@ -17,7 +18,12 @@ namespace phomic
         TrayIcon(TrayIcon const&) = delete;
         TrayIcon& operator=(TrayIcon const&) = delete;
 
+        // Not owned, like the constructor's.
+        void SetIcon(HICON icon);
         void SetTooltip(std::wstring const& text);
+        // A Windows notification; a click on it is Command::Open. `picture`: a large icon.
+        void Notify(std::wstring const& title, std::wstring const& text, HICON picture);
+        void TakeBackNotification();
 
         // From a second copy of Phomic: ask the running one to show its window.
         // False if no running copy has a tray icon.

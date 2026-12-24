@@ -20,7 +20,7 @@ namespace phomic
  <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
  <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
  <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
- <signal name="NewToolTip"/><signal name="NewTitle"/>
+ <signal name="NewIcon"/><signal name="NewToolTip"/><signal name="NewTitle"/>
 </interface>
 <interface name="com.canonical.dbusmenu">
  <property name="Version" type="u" access="read"/><property name="Status" type="s" access="read"/>
@@ -104,11 +104,24 @@ namespace phomic
         if (text != m_tooltip)
         {
             m_tooltip = text;
-            for (char const* signal : { "NewToolTip", "NewTitle" })
-            {
-                g_dbus_connection_emit_signal(m_bus, nullptr, kItemPath, "org.kde.StatusNotifierItem", signal, nullptr, nullptr);
-            }
+            Changed("NewToolTip");
+            Changed("NewTitle");
         }
+    }
+
+    void Tray::SetIcon(Icon icon)
+    {
+        if (icon != m_icon)
+        {
+            m_icon = icon;
+            Changed("NewIcon");
+        }
+    }
+
+    // The tray asks for the property again.
+    void Tray::Changed(char const* signal)
+    {
+        g_dbus_connection_emit_signal(m_bus, nullptr, kItemPath, "org.kde.StatusNotifierItem", signal, nullptr, nullptr);
     }
 
     GVariant* Tray::OnGetProperty(GDBusConnection*, const char*, const char*, const char* interface, const char* name,
@@ -127,7 +140,12 @@ namespace phomic
         if (property == "Id") return g_variant_new_string("phomic");
         if (property == "Title") return g_variant_new_string(self.m_tooltip.c_str());
         if (property == "Status") return g_variant_new_string("Active");
-        if (property == "IconName") return g_variant_new_string("io.github.nordohm.Phomic-symbolic");
+        if (property == "IconName")
+        {
+            return g_variant_new_string(self.m_icon == Icon::Live ? "io.github.nordohm.Phomic-symbolic"
+                                      : self.m_icon == Icon::Muted ? "io.github.nordohm.Phomic-muted-symbolic"
+                                                                   : "io.github.nordohm.Phomic-off-symbolic");
+        }
         if (property == "IconThemePath")
         {
             // Run from the build folder, the icons aren't installed yet.

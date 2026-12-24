@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LossAlert.h"
 #include "Protocol.h"
 #include "SourceArbiter.h"
 
@@ -30,6 +31,7 @@ namespace phomic
             uint64_t packets = 0;      // valid audio packets this session
             uint64_t msSinceAudio = 0; // time since the last audio packet
             std::wstring lastDisconnect;
+            uint32_t losses = 0;       // sessions that ended as Ending::Lost
         };
 
         StreamServer(JitterBuffer& jitter, SourceArbiter& arbiter);
@@ -37,7 +39,8 @@ namespace phomic
         StreamServer(StreamServer const&) = delete;
         StreamServer& operator=(StreamServer const&) = delete;
 
-        bool Start(uint16_t port);
+        // Opens kDefaultPort, or another port if Windows refuses that one (see Port()).
+        bool Start();
         void Stop();
 
         // Ask the connected phone to disconnect (thread-safe).
@@ -66,6 +69,7 @@ namespace phomic
             std::wstring address;
         };
 
+        int OpenPort(uint16_t port);   // 0, or the Winsock error
         void Run();
         void AcceptClient();
         void DrainUdp();
@@ -74,7 +78,7 @@ namespace phomic
         bool HandleHello(std::string const& line);
         void HandleMessage(std::string const& line);
         void CheckTimeouts();
-        void DropActive(std::wstring const& reason, bool sendBye);
+        void DropActive(std::wstring const& reason, bool sendBye, Ending ending = Ending::Chosen);
         void ClosePending();
         void CloseSockets();
 

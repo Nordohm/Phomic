@@ -219,7 +219,7 @@ namespace phomic
             const uint64_t lastAudio = m_lastAudioTick.load();
             if (!muted && Now() - std::max(lastAudio, connectedAt) > kSilentDropMs)
             {
-                Drop(generation, L"The iPhone stopped sending audio.", false);
+                Drop(generation, L"The iPhone stopped sending audio.", false, Ending::Lost);
             }
         }
     }
@@ -675,7 +675,7 @@ namespace phomic
                 {
                     if (auto receiver = weak.lock())
                     {
-                        receiver->Drop(generation, L"The Bluetooth connection was lost.", false);
+                        receiver->Drop(generation, L"The Bluetooth connection was lost.", false, Ending::Lost);
                     }
                 }
             });
@@ -776,11 +776,11 @@ namespace phomic
         }
         if (connected && !clientSubscribed)
         {
-            Drop(generation, L"The Bluetooth connection was lost.", false);
+            Drop(generation, L"The Bluetooth connection was lost.", false, Ending::Lost);
         }
     }
 
-    bool BluetoothReceiver::Drop(uint64_t generation, std::wstring const& reason, bool sendBye)
+    bool BluetoothReceiver::Drop(uint64_t generation, std::wstring const& reason, bool sendBye, Ending ending)
     {
         std::shared_ptr<Client> client;
         {
@@ -796,6 +796,7 @@ namespace phomic
             m_status.sampleRate = 0;
             m_status.intervalMs = 0;
             m_status.lastDisconnect = reason;
+            m_status.losses += ending == Ending::Lost;
         }
         if (m_arbiter.Owns(Source::Bluetooth))
         {

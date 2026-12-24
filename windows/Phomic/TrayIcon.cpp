@@ -29,6 +29,16 @@ namespace phomic
             windowClass.lpszClassName = kWindowClass;
             registered = RegisterClassExW(&windowClass) != 0;
         }
+
+        // What Shell_NotifyIconW needs to find the icon, and what the call is about (NIF_).
+        NOTIFYICONDATAW IconData(HWND window, UINT flags)
+        {
+            NOTIFYICONDATAW data{ sizeof(data) };
+            data.hWnd = window;
+            data.uID = kIconId;
+            data.uFlags = flags;
+            return data;
+        }
     }
 
     TrayIcon::TrayIcon(HICON icon, std::function<void(Command)> onCommand)
@@ -46,9 +56,7 @@ namespace phomic
     {
         if (m_window)
         {
-            NOTIFYICONDATAW data{ sizeof(data) };
-            data.hWnd = m_window;
-            data.uID = kIconId;
+            NOTIFYICONDATAW data = IconData(m_window, 0);
             Shell_NotifyIconW(NIM_DELETE, &data);
             SetWindowLongPtrW(m_window, GWLP_USERDATA, 0);
             DestroyWindow(m_window);
@@ -61,10 +69,7 @@ namespace phomic
         {
             return;
         }
-        NOTIFYICONDATAW data{ sizeof(data) };
-        data.hWnd = m_window;
-        data.uID = kIconId;
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        NOTIFYICONDATAW data = IconData(m_window, NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
         data.uCallbackMessage = kCallbackMessage;
         data.hIcon = m_icon;
         wcsncpy_s(data.szTip, m_tooltip.c_str(), _TRUNCATE);
@@ -76,6 +81,34 @@ namespace phomic
         }
     }
 
+    void TrayIcon::SetIcon(HICON icon)
+    {
+        if (icon == m_icon || !m_window)
+        {
+            return;
+        }
+        m_icon = icon;
+        NOTIFYICONDATAW data = IconData(m_window, NIF_ICON);
+        data.hIcon = icon;
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+
+    void TrayIcon::Notify(std::wstring const& title, std::wstring const& text, HICON picture)
+    {
+        NOTIFYICONDATAW data = IconData(m_window, NIF_INFO);
+        data.dwInfoFlags = picture ? NIIF_USER | NIIF_LARGE_ICON : NIIF_NONE;
+        data.hBalloonIcon = picture;
+        wcsncpy_s(data.szInfoTitle, title.c_str(), _TRUNCATE);
+        wcsncpy_s(data.szInfo, text.c_str(), _TRUNCATE);
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+
+    void TrayIcon::TakeBackNotification()
+    {
+        NOTIFYICONDATAW data = IconData(m_window, NIF_INFO); // one without text removes what's there
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+
     void TrayIcon::SetTooltip(std::wstring const& text)
     {
         if (text == m_tooltip || !m_window)
@@ -83,10 +116,7 @@ namespace phomic
             return;
         }
         m_tooltip = text;
-        NOTIFYICONDATAW data{ sizeof(data) };
-        data.hWnd = m_window;
-        data.uID = kIconId;
-        data.uFlags = NIF_TIP | NIF_SHOWTIP;
+        NOTIFYICONDATAW data = IconData(m_window, NIF_TIP | NIF_SHOWTIP);
         wcsncpy_s(data.szTip, m_tooltip.c_str(), _TRUNCATE);
         Shell_NotifyIconW(NIM_MODIFY, &data);
     }
@@ -173,6 +203,7 @@ namespace phomic
             {
             case NIN_SELECT:
             case NIN_KEYSELECT:
+            case NIN_BALLOONUSERCLICK:
                 m_onCommand(Command::Open);
                 break;
             case WM_CONTEXTMENU:

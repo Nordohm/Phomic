@@ -281,7 +281,7 @@ namespace phomic
         }
         if (active)
         {
-            DropActive(n > 0 ? "The iPhone sent invalid data." : "The iPhone disconnected.", n > 0);
+            DropActive(n > 0 ? "The iPhone sent invalid data." : "The iPhone disconnected.", n > 0, Ending::Lost);
         }
         else
         {
@@ -401,13 +401,13 @@ namespace phomic
         }
         if (m_active.socket >= 0 && now - m_active.lastRx > kClientTimeoutMs)
         {
-            DropActive("Lost contact with the iPhone.", true);
+            DropActive("Lost contact with the iPhone.", true, Ending::Lost);
         }
         std::lock_guard guard(m_statusLock);
         m_status.msSinceAudio = m_lastAudio ? now - m_lastAudio : UINT64_MAX;
     }
 
-    void WifiServer::DropActive(std::string const& reason, bool sendBye)
+    void WifiServer::DropActive(std::string const& reason, bool sendBye, Ending ending)
     {
         if (m_active.socket < 0)
         {
@@ -433,6 +433,7 @@ namespace phomic
         m_status.muted = false;
         m_status.rttMs = -1;
         m_status.lastDisconnect = reason;
+        m_status.losses += ending == Ending::Lost;
     }
 
     void WifiServer::ClosePending()

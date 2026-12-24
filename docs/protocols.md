@@ -13,8 +13,9 @@ iPhone mic ─► RemoteIO ├─ USB cable: the same packets and control, one T
 
 **Discovery:** the PC registers DNS-SD service `<computer name>._phomic._tcp.local` on port 50505, with TXT
 `v=1`, `id=<PC id>` (8 hex digits, the same id as over Bluetooth) and `pair=1|0` (whether a code is required).
+The PC may use another port, for both TCP and UDP, so the phone takes the port from this record and `udpPort`.
 
-**Control:** TCP to port 50505, one UTF-8 JSON object per line (`\n`). `→` is from the phone, `←` from the PC:
+**Control:** TCP to that port, one UTF-8 JSON object per line (`\n`). `→` is from the phone, `←` from the PC:
 
 ```
 → {"type":"hello","version":1,"name":"iPhone","sampleRate":48000,"channels":1,"frameSamples":480,"code":"1234"}

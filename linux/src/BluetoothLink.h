@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LossAlert.h"
 #include "PhoneMessages.h"
 #include "Resampler.h"
 
@@ -42,6 +43,7 @@ namespace phomic
             uint64_t msSinceAudio = UINT64_MAX;
             std::string problem;       // BlueZ refused something
             std::string lastDisconnect;
+            uint32_t losses = 0;       // sessions that ended as Ending::Lost
         };
 
         BluetoothLink(JitterBuffer& jitter, SourceArbiter& arbiter, std::string pcName);
@@ -79,7 +81,7 @@ namespace phomic
         void OnNotifying(bool on);
         void Notify(std::string const& text);
         void SendNow(std::string const& text);
-        void Drop(std::string const& reason, bool sendBye);
+        void Drop(std::string const& reason, bool sendBye, Ending ending = Ending::Chosen);
         void HangUp(std::string const& device);
         void Tick();
         void SetProblem(std::string const& problem);

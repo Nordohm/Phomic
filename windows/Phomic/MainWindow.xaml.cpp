@@ -172,13 +172,12 @@ namespace winrt::Phomic::implementation
         delete m_lightDenoiser.exchange(nullptr);
         delete m_strongDenoiser.exchange(nullptr);
         m_tray.reset();
-        if (m_trayIcon)
+        for (const HICON icon : { m_trayLive, m_trayMuted, m_trayOff, m_appIcon })
         {
-            DestroyIcon(m_trayIcon);
-        }
-        if (m_appIcon)
-        {
-            DestroyIcon(m_appIcon);
+            if (icon)
+            {
+                DestroyIcon(icon);
+            }
         }
     }
 
@@ -253,9 +252,8 @@ namespace winrt::Phomic::implementation
         auto source = [this](float* out, uint32_t frames)
         {
             m_jitter->Read(out, frames);
-            // Noise suppression first, so automatic gain measures what's left of the background.
-            // Switched on or to the other model, it starts afresh (and delays the sound by 20-40 ms
-            // from then on).
+            // Noise suppression, switched on or to the other model, starts afresh (and delays the
+            // sound by 20-40 ms from then on).
             phomic::Denoiser* denoiser = nullptr;
             switch (m_noiseSuppression.load(std::memory_order_relaxed))
             {
@@ -391,7 +389,7 @@ namespace winrt::Phomic::implementation
     void MainWindow::StartWiFi()
     {
         m_wifiLastTry = m_tick;
-        if (m_server->Start(phomic::kDefaultPort))
+        if (m_server->Start())
         {
             if (m_wifiErrorShown)
             {
@@ -626,8 +624,14 @@ namespace winrt::Phomic::implementation
             AppWindow().SetIcon(winrt::Microsoft::UI::GetIconIdFromIcon(m_appIcon));
         }
         const int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(WindowHandle()));
-        m_trayIcon = static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(IDI_PHOMIC_GLYPH), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
-        m_tray = std::make_unique<phomic::TrayIcon>(m_trayIcon, [weak = get_weak()](phomic::TrayIcon::Command command)
+        const auto load = [&](int id)
+        {
+            return static_cast<HICON>(LoadImageW(module, MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR));
+        };
+        m_trayLive = load(IDI_PHOMIC_GLYPH);
+        m_trayMuted = load(IDI_PHOMIC_MUTED);
+        m_trayOff = load(IDI_PHOMIC_OFF);
+        m_tray = std::make_unique<phomic::TrayIcon>(m_trayOff, [weak = get_weak()](phomic::TrayIcon::Command command)
         {
             if (auto self = weak.get())
             {
@@ -651,6 +655,40 @@ namespace winrt::Phomic::implementation
                 self->AppWindow().Hide();
             }
         });
+    }
+
+    // The icon says whether the microphone works; a notification says when it stopped working.
+    void MainWindow::UpdateTray(phomic::StreamServer::Status const& wifi, phomic::BluetoothReceiver::Status const& bluetooth,
+        phomic::UsbReceiver::Status const& usb)
+    {
+        if (!m_tray)
+        {
+            return;
+        }
+        const bool live = wifi.connected || bluetooth.connected || usb.connected;
+        const bool muted = wifi.connected ? wifi.muted : usb.connected ? usb.muted : bluetooth.muted;
+        if (live)
+        {
+            m_lastPhone = wifi.connected ? wifi.clientName : usb.connected ? usb.deviceName : bluetooth.deviceName;
+        }
+        m_tray->SetIcon(!live ? m_trayOff : muted ? m_trayMuted : m_trayLive);
+
+        switch (m_lossAlert.Tick(wifi.losses + bluetooth.losses + usb.losses, live, GetTickCount64()))
+        {
+        case phomic::LossAlert::Step::Say:
+            // The window says so itself if it's in front. Minimized, it can still be the foreground
+            // window: Windows leaves it that when there's no other to take over.
+            if (GetForegroundWindow() != WindowHandle() || !SizesAreReal())
+            {
+                m_tray->Notify(std::format(L"Lost connection to {}", m_lastPhone), L"The microphone is silent until it reconnects.", m_appIcon);
+            }
+            break;
+        case phomic::LossAlert::Step::TakeBack:
+            m_tray->TakeBackNotification();
+            break;
+        default:
+            break;
+        }
     }
 
     void MainWindow::ShowFromTray()
@@ -1010,6 +1048,10 @@ namespace winrt::Phomic::implementation
         image.Width(240);
         image.Height(240);
         image.Source(code);
+        Border frame; // clips the code to round corners
+        frame.CornerRadius({ 8, 8, 8, 8 });
+        frame.HorizontalAlignment(HorizontalAlignment::Center);
+        frame.Child(image);
 
         TextBlock text;
         text.Text(L"Scan the code with your iPhone's camera to open Phomic on the App Store.");
@@ -1018,7 +1060,7 @@ namespace winrt::Phomic::implementation
         StackPanel panel;
         panel.Spacing(16);
         panel.MaxWidth(320);
-        panel.Children().Append(image);
+        panel.Children().Append(frame);
         panel.Children().Append(text);
 
         ContentDialog dialog;
@@ -1031,9 +1073,8 @@ namespace winrt::Phomic::implementation
         dialog.CloseButtonText(L"Close");
         dialog.DefaultButton(ContentDialogButton::Close);
 
-        // The code in the dialog's colors: black on white in light mode, white on black in dark mode.
-        const bool dark = RootPanel().ActualTheme() == ElementTheme::Dark;
-        auto stream = co_await ResourceStream(dark ? IDR_APPSTORE_QR_DARK : IDR_APPSTORE_QR_LIGHT);
+        // Black on white in dark mode too.
+        auto stream = co_await ResourceStream(IDR_APPSTORE_QR);
         if (stream.Size() != 0)
         {
             co_await code.SetSourceAsync(stream);
@@ -1063,13 +1104,14 @@ namespace winrt::Phomic::implementation
 
     // ---------------------------------------------------------------- updates
 
-    // Asks GitHub for the latest release of Phomic, and shows UpdateBar if it's newer than this
-    // one. The request names only Phomic and its version. Offline, or GitHub says no: nothing
-    // happens, and the next check tries again. PHOMIC_UPDATE_URL points it elsewhere (tests).
+    // Asks GitHub for Phomic's releases, and shows UpdateBar if the newest one with an installer
+    // for Windows is newer than this one: a release for Linux alone is no update here. The request
+    // names only Phomic and its version. Offline, or GitHub says no: nothing happens, and the next
+    // check tries again. PHOMIC_UPDATE_URL points it elsewhere (tests).
     winrt::fire_and_forget MainWindow::CheckForUpdate()
     {
         auto weak = get_weak();
-        std::wstring source = L"https://api.github.com/repos/Nordohm/Phomic/releases/latest";
+        std::wstring source = L"https://api.github.com/repos/Nordohm/Phomic/releases?per_page=30";
         wchar_t custom[512]{};
         const DWORD length = GetEnvironmentVariableW(L"PHOMIC_UPDATE_URL", custom, ARRAYSIZE(custom));
         if (length > 0 && length < ARRAYSIZE(custom))
@@ -1087,18 +1129,30 @@ namespace winrt::Phomic::implementation
             client.DefaultRequestHeaders().UserAgent().TryParseAdd(L"Phomic/" PHOMIC_VERSION_STRING);
             client.DefaultRequestHeaders().Accept().TryParseAdd(L"application/vnd.github+json");
             const auto body = co_await client.GetStringAsync(winrt::Windows::Foundation::Uri(source));
-            const auto release = winrt::Windows::Data::Json::JsonObject::Parse(body);
-            tag = release.GetNamedString(L"tag_name", L"");
-            page = release.GetNamedString(L"html_url", L"");
-            const auto assets = release.GetNamedArray(L"assets", winrt::Windows::Data::Json::JsonArray());
-            for (uint32_t i = 0; i < assets.Size(); ++i)
+            const auto releases = winrt::Windows::Data::Json::JsonArray::Parse(body);
+            for (uint32_t i = 0; i < releases.Size(); ++i)
             {
-                const auto asset = assets.GetObjectAt(i);
-                const std::wstring name{ asset.GetNamedString(L"name", L"") };
-                if (name.starts_with(L"Phomic-Setup-") && name.ends_with(L".exe"))
+                const auto release = releases.GetObjectAt(i);
+                const std::wstring name{ release.GetNamedString(L"tag_name", L"") };
+                const auto version = ParseVersion(name);
+                const auto best = ParseVersion(tag); // nothing yet: no version
+                if (!version || (best && *version <= *best) || release.GetNamedBoolean(L"draft", false) ||
+                    release.GetNamedBoolean(L"prerelease", false))
                 {
-                    installer = asset.GetNamedString(L"browser_download_url", L"");
-                    digest = asset.GetNamedString(L"digest", L""); // "sha256:<hex>"
+                    continue;
+                }
+                const auto assets = release.GetNamedArray(L"assets", winrt::Windows::Data::Json::JsonArray());
+                for (uint32_t j = 0; j < assets.Size(); ++j)
+                {
+                    const auto asset = assets.GetObjectAt(j);
+                    const std::wstring file{ asset.GetNamedString(L"name", L"") };
+                    if (file.starts_with(L"Phomic-Setup-") && file.ends_with(L".exe"))
+                    {
+                        tag = name;
+                        page = release.GetNamedString(L"html_url", L"");
+                        installer = asset.GetNamedString(L"browser_download_url", L"");
+                        digest = asset.GetNamedString(L"digest", L""); // "sha256:<hex>"
+                    }
                 }
             }
         }
@@ -1407,6 +1461,7 @@ namespace winrt::Phomic::implementation
         }
 
         UpdateConnection(wifi, bluetooth, usb);
+        UpdateTray(wifi, bluetooth, usb);
         // Windows Firewall, every 10 s while it can matter and someone can see the answer: it
         // also notices a fix made in Windows' own settings.
         if (m_tick % (10 * kTicksPerSecond) == 2 * kTicksPerSecond && m_wifiEnabled && wifi.listening &&
@@ -1608,7 +1663,7 @@ namespace winrt::Phomic::implementation
         {
             wifiText = wifi.advertised
                 ? std::format(L"Ready · the iPhone sees this PC as “{}”", m_server->ServiceName())
-                : std::wstring(L"Ready · connect manually with an address under Show details");
+                : std::wstring(L"Ready · connect manually with the address and port under Show details");
         }
 
         // Bluetooth row
